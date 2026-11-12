@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,7 +10,6 @@ namespace ronet111;
 
 public partial class SetupWindow : Window
 {
-    private bool closing;
     private bool installing;
     private bool installFinished;
     private double shown;
@@ -24,34 +23,16 @@ public partial class SetupWindow : Window
         InitializeComponent();
         PathBox.Text = Installation.DefaultDirectory;
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !installing) Close(); };
-        Loaded += (_, _) => FadeIn();
-    }
-
-    private void FadeIn()
-    {
-        var duration = TimeSpan.FromMilliseconds(260);
-        BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
-        var scale = new DoubleAnimation(0.94, 1, duration) { EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 } };
-        Scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, scale);
-        Scale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, scale);
     }
 
     protected override void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
-        if (installing) { e.Cancel = true; return; }
-        if (closing) return;
-        e.Cancel = true;
-        closing = true;
-        var fade = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
-        fade.Completed += (_, _) => Close();
-        BeginAnimation(OpacityProperty, fade);
+        if (installing) e.Cancel = true;
     }
 
-    private void Drag(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not System.Windows.Controls.TextBox) DragMove();
-    }
+    private void CloseClick(object sender, RoutedEventArgs e) { if (!installing) Close(); }
+    private void MinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
     private void PathChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => ShowError(null);
 
@@ -135,19 +116,16 @@ public partial class SetupWindow : Window
         }
     }
 
-    private void TrackSizeChanged(object sender, SizeChangedEventArgs e) => SetProgress(shown, false);
-
     private void SetProgress(double fraction, bool animate)
     {
         shown = Math.Clamp(fraction, 0, 1);
-        double width = Track.ActualWidth * shown;
         if (animate)
-            Fill.BeginAnimation(WidthProperty, new DoubleAnimation(width, TimeSpan.FromMilliseconds(220))
+            Bar.BeginAnimation(System.Windows.Controls.Primitives.RangeBase.ValueProperty, new DoubleAnimation(shown, TimeSpan.FromMilliseconds(220))
             { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         else
         {
-            Fill.BeginAnimation(WidthProperty, null);
-            Fill.Width = width;
+            Bar.BeginAnimation(System.Windows.Controls.Primitives.RangeBase.ValueProperty, null);
+            Bar.Value = shown;
         }
         PercentText.Text = shown >= 1 ? "Готово" : $"Устанавливаю… {(int)(shown * 100)}%";
         if (shown >= 1) StatusText.Text = "Готово, запускаю";

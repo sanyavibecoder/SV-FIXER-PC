@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -31,7 +31,11 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         ["WinDivert64.sys"] = "8DA085332782708D8767BCACE5327A6EC7283C17CFB85E40B03CD2323A90DDC2",
         ["cygwin1.dll"] = "103104A52E5293CE418944725DF19E2BF81AD9269B9A120D71D39028E821499B",
         [BypassProfiles.FakeTls] = "936C2BEE4CFB80AA3C426B2DCBCC834B3FBCD1ADB17172959DC569C73A14275C",
-        [BypassProfiles.Quic] = "F4589C57749F956BB30538197A521D7005F8B0A8723B4707E72405E51DDAC50A"
+        [BypassProfiles.Quic] = "F4589C57749F956BB30538197A521D7005F8B0A8723B4707E72405E51DDAC50A",
+        [BypassProfiles.Tls4pda] = "EEFEAF09DDE8D69B1F176212541F63C68B314A33A335ECED99A8A29F17254DA8",
+        [BypassProfiles.DiscordUdp] = "2FE18B3BD20807D36704D0B072092EE49AE84EDCA907A4420AB9A0F0F28FDDCF",
+        [BypassProfiles.Stun] = "9CD5469309780CA56C0BD97266524A48C7EE529D02C3179CFECB20B260A59641",
+        [BypassProfiles.Sferum] = "E6DD8D724EECC6A7340BF64E2EBEC81C60BC4E078C6F702B4B6BA9BF184180AD"
     };
     private readonly SemaphoreSlim gate = new(1);
     private readonly SemaphoreSlim operations = new(1);

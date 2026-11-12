@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -268,10 +268,9 @@ internal static class Installation
         }
 
         bool dataInside = !string.IsNullOrWhiteSpace(directory) && IsInside(App.DataDirectory, directory);
-        bool deleteData = MessageBox.Show(
+        bool deleteData = Dialog.Ask(
             dataInside ? "Удалить папку ronet111 вместе с данными (настройки, профили, журналы)?"
-                       : "Удалить и данные ronet111 (настройки, кэш)?", "Удаление ronet111",
-            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+                       : "Удалить и данные ronet111 (настройки, кэш)?", "Удаление ronet111");
 
         TryDelete(StartMenuShortcut);
         TryDelete(DesktopShortcut);

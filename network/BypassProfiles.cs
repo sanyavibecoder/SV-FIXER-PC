@@ -11,20 +11,32 @@ public static class BypassProfiles
     public const BypassTargets All = Default | BypassTargets.Roblox | BypassTargets.Sites;
     internal const string Quic = "quic_initial_www_google_com.bin";
     internal const string FakeTls = "tls_clienthello_www_google_com.bin";
+    internal const string Tls4pda = "tls_clienthello_4pda_to.bin";
+    internal const string DiscordUdp = "ACTIVE_DISCORD_UDP.bin";
+    internal const string Stun = "stun.bin";
+    internal const string Sferum = "tls_clienthello_www_sferum_ru.bin";
     private const string Voice = "19294-19344,50000-50100";
     private const string DiscordTls = "2053,2083,2087,2096,8443";
     private const string Game = "49152-65535";
     private const string LocalNetworks = "--ipset-exclude-ip=0.0.0.0/8,10.0.0.0/8,127.0.0.0/8,169.254.0.0/16," +
         "172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,224.0.0.0/4,::1/128,fc00::/7,fe80::/10,ff00::/8";
     public const int ExceptionLimit = 512;
+    // Index in this array is part of persisted "mix-" ids (one base-36 char per part): only ever append.
     private static readonly string[] families =
-        ["multisplit", "fake-split", "fake-disorder", "fake-quic", "split-overlap", "fake-ts", "fake-hello", "fake-autottl"];
+        ["multisplit", "fake-split", "fake-disorder", "fake-quic", "split-overlap", "fake-ts", "fake-hello", "fake-autottl",
+         "seqovl-4pda", "seqovl-alt2", "fakedsplit"];
+    // Order in which the auto-tuner tries families: Flowseal's most widely working ones first.
+    private static readonly string[] tryOrder =
+        ["seqovl-4pda", "seqovl-alt2", "fakedsplit", "multisplit", "fake-split", "fake-disorder", "fake-quic",
+         "split-overlap", "fake-ts", "fake-hello", "fake-autottl"];
+    private static char Encode(string family) => "0123456789abcdefghijklmnopqrstuvwxyz"[Array.IndexOf(families, family)];
+    private static int Decode(char c) => c is >= '0' and <= '9' ? c - '0' : c is >= 'a' and <= 'z' ? c - 'a' + 10 : -1;
     private static readonly BypassTargets[] services =
         [BypassTargets.YouTube, BypassTargets.Discord, BypassTargets.Roblox, BypassTargets.Sites];
 
     // 120 strategies with their argument lists: built on first use, not at startup.
     private static readonly Lazy<IReadOnlyList<EngineStrategy>> catalog = new(() => Array.AsReadOnly(
-        Enumerable.Range(1, (int)All).SelectMany(mask => families.Select(family => Build((BypassTargets)mask, family))).ToArray()));
+        Enumerable.Range(1, (int)All).SelectMany(mask => tryOrder.Select(family => Build((BypassTargets)mask, family))).ToArray()));
 
     public static IReadOnlyList<EngineStrategy> Catalog => catalog.Value;
 
@@ -62,9 +74,9 @@ public static class BypassProfiles
             !int.TryParse(mask, out int raw) || raw is < 1 or > (int)All) return null;
         var targets = (BypassTargets)raw;
         var selected = services.Where(service => targets.HasFlag(service)).ToArray();
-        if (choices.Length != selected.Length || choices.Any(value => value < '0' || value >= '0' + families.Length))
+        if (choices.Length != selected.Length || choices.Any(value => Decode(value) is var d && (d < 0 || d >= families.Length)))
             return null;
-        var result = Compose(targets, selected.Select((target, i) => Build(target, families[choices[i] - '0'])).ToArray());
+        var result = Compose(targets, selected.Select((target, i) => Build(target, families[Decode(choices[i])])).ToArray());
         return result.Id == id ? result : null;
     }
 
@@ -101,8 +113,8 @@ public static class BypassProfiles
         if (index < 0 || selected.Length < 2) yield break;
         string basis = current.Id.Split('~', 2)[0];
         var parts = selected.Select((service, i) => Build(service, basis.StartsWith("mix-", StringComparison.Ordinal)
-            ? families[basis[(basis.LastIndexOf('-') + 1 + i)] - '0'] : current.Family)).ToArray();
-        foreach (string family in families)
+            ? families[Decode(basis[(basis.LastIndexOf('-') + 1 + i)])] : current.Family)).ToArray();
+        foreach (string family in tryOrder)
         {
             if (family == parts[index].Family) continue;
             var variant = (EngineStrategy[])parts.Clone();
@@ -120,7 +132,7 @@ public static class BypassProfiles
             if (i > 0) args.Add("--new");
             args.AddRange(parts[i].Arguments.Skip(2));
         }
-        string id = $"mix-{(int)targets}-{string.Concat(parts.Select(part => Array.IndexOf(families, part.Family)))}";
+        string id = $"mix-{(int)targets}-{string.Concat(parts.Select(part => Encode(part.Family)))}";
         return new(id, EngineManager.WinwsVersion, args.AsReadOnly(),
             Array.AsReadOnly(parts.SelectMany(part => part.RequiredFiles).Distinct().ToArray()),
             "Раздельные правила для сервисов", "Голос и игровые соединения требуют проверки в приложениях.")
@@ -144,11 +156,13 @@ public static class BypassProfiles
         List<string> hosts = [];
         if (youtube) hosts.Add("youtube.com,youtu.be,googlevideo.com,ytimg.com,youtubei.googleapis.com," +
             "youtube.googleapis.com,youtube-nocookie.com,youtubeembeddedplayer.googleapis.com,youtubekids.com," +
-            "yt3.ggpht.com,yt4.ggpht.com,yt3.googleusercontent.com");
+            "yt3.ggpht.com,yt4.ggpht.com,ggpht.com,yt3.googleusercontent.com,jnn-pa.googleapis.com,ytimg.l.google.com," +
+            "wide-youtube.l.google.com,youtube-ui.l.google.com,yt-video-upload.l.google.com");
         if (discord) hosts.Add("discord.com,discord.gg,discord.media,discordapp.com,discordapp.net,discordcdn.com," +
             "dis.gd,discord.app,discord.co,discord.gift,discord.gifts,discord-activities.com,discordactivities.com," +
-            "discord-attachments-uploads-prd.storage.googleapis.com");
-        if (games) hosts.Add("roblox.com,rbxcdn.com,robloxlabs.com");
+            "discord-attachments-uploads-prd.storage.googleapis.com,discordsays.com,discordstatus.com,discord.design," +
+            "discord.dev,discord.new,discord.store,discord.status,discordmerch.com,discordpartygames.com,discordsez.com");
+        if (games) hosts.Add("roblox.com,robloxlabs.com");
         if (sites) hosts.Add("t.me,telegram.org");
         string domains = "--hostlist-domains=" + string.Join(",", hosts);
         var args = Capture(targets);
@@ -158,6 +172,13 @@ public static class BypassProfiles
         string split = family == "fake-disorder" ? "multidisorder" : "multisplit";
         string[] tls = family switch
         {
+            "seqovl-4pda" => ["--dpi-desync=multisplit", "--dpi-desync-split-seqovl=568", "--dpi-desync-split-pos=1",
+                "--dpi-desync-split-seqovl-pattern=" + Tls4pda],
+            "seqovl-alt2" => ["--dpi-desync=multisplit", "--dpi-desync-split-seqovl=652", "--dpi-desync-split-pos=2",
+                "--dpi-desync-split-seqovl-pattern=" + FakeTls],
+            "fakedsplit" => ["--dpi-desync=fake,fakedsplit", "--dpi-desync-repeats=6", "--dpi-desync-fooling=ts",
+                "--dpi-desync-fakedsplit-pattern=0x00", "--dpi-desync-fake-tls=" + Stun,
+                "--dpi-desync-fake-tls=" + FakeTls, "--dpi-desync-fake-http=" + Sferum],
             "split-overlap" => ["--dpi-desync=multisplit", "--dpi-desync-split-pos=1",
                 "--dpi-desync-split-seqovl=681", "--dpi-desync-split-seqovl-pattern=" + FakeTls],
             "fake-hello" => ["--dpi-desync=fake,multidisorder", "--dpi-desync-split-pos=1,midsld",
@@ -169,18 +190,36 @@ public static class BypassProfiles
                 "--dpi-desync-fooling=" + (family == "fake-ts" ? "ts" : "badseq"), "--dpi-desync-fake-tls=" + FakeTls],
             _ => [$"--dpi-desync={split}", "--dpi-desync-split-pos=1,midsld"]
         };
-        if (fakeTls || family == "split-overlap") files.Add(FakeTls);
+        if (fakeTls || family is "split-overlap" or "seqovl-alt2" or "fakedsplit" or "seqovl-4pda") files.Add(FakeTls);
+        if (family == "seqovl-4pda") files.Add(Tls4pda);
+        if (family == "fakedsplit") files.AddRange([Stun, Sferum]);
+        // Flowseal sends Google/YouTube TLS through a dedicated rule with a zeroed IP ID and the Google ClientHello pattern.
+        string[] google = family switch
+        {
+            "seqovl-4pda" => ["--ip-id=zero", "--dpi-desync=multisplit", "--dpi-desync-split-seqovl=681",
+                "--dpi-desync-split-pos=1", "--dpi-desync-split-seqovl-pattern=" + FakeTls],
+            "seqovl-alt2" => ["--ip-id=zero", ..tls],
+            "fakedsplit" => ["--ip-id=zero", "--dpi-desync=fake,fakedsplit", "--dpi-desync-repeats=6",
+                "--dpi-desync-fooling=ts", "--dpi-desync-fakedsplit-pattern=0x00", "--dpi-desync-fake-tls=" + FakeTls],
+            _ => []
+        };
         if (discord)
         {
+            // Flowseal: the same ACTIVE_DISCORD_UDP.bin fake for both Discord voice and STUN.
             args.AddRange(["--filter-udp=" + Voice, "--filter-l7=discord,stun", "--dpi-desync=fake",
-                "--dpi-desync-fake-discord=" + Quic, "--dpi-desync-fake-stun=" + Quic,
+                "--dpi-desync-fake-discord=" + DiscordUdp, "--dpi-desync-fake-stun=" + DiscordUdp,
                 "--dpi-desync-repeats=6", "--new"]);
-            args.AddRange(["--filter-tcp=" + DiscordTls, "--hostlist-domains=discord.media", ..tls, "--new"]);
+            args.AddRange(["--filter-tcp=" + DiscordTls, "--hostlist-domains=discord.media",
+                ..(google.Length != 0 ? google.Skip(1) : tls), "--new"]);
+            files.Add(DiscordUdp);
         }
         args.AddRange(["--filter-udp=443", domains, "--filter-l7=quic", "--dpi-desync=fake",
             "--dpi-desync-fake-quic=" + Quic, "--dpi-desync-repeats=" + (extraQuic ? "11" : "6"), "--new"]);
         files.Add(Quic);
+        List<string> googleRule = youtube && google.Length != 0 ?
+            ["--filter-tcp=443", "--hostlist-domains=" + hosts[0], .. google, "--new"] : [];
         args.AddRange(["--filter-tcp=80", domains, "--dpi-desync=multisplit", "--dpi-desync-split-pos=method+2", "--new",
+            ..googleRule,
             "--filter-tcp=443", domains, ..tls]);
         if (games)
         {
@@ -189,7 +228,7 @@ public static class BypassProfiles
             args.AddRange(["--new", "--filter-tcp=" + Game, roblox, "--dpi-desync=multisplit",
                 "--dpi-desync-any-protocol=1", "--dpi-desync-cutoff=n3", "--dpi-desync-split-pos=1",
                 "--new", "--filter-udp=" + Game, roblox, "--dpi-desync=fake", "--dpi-desync-any-protocol=1",
-                "--dpi-desync-fake-unknown-udp=" + Quic, "--dpi-desync-repeats=6", "--dpi-desync-cutoff=n2"]);
+                "--dpi-desync-fake-unknown-udp=" + Quic, "--dpi-desync-repeats=12", "--dpi-desync-cutoff=n2"]);
         }
         // Give every per-flow rule the same destination safety boundary.
         var guarded = args.SelectMany(arg => arg.StartsWith("--filter-tcp=", StringComparison.Ordinal) ||

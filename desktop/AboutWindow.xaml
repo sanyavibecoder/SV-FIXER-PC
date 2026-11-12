@@ -1,43 +1,40 @@
 <Window x:Class="ronet111.AboutWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="О приложении" Width="400" Height="470" SizeToContent="Height"
- WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
+ Title="О приложении" Width="400" SizeToContent="Height"
+ WindowStyle="None" ResizeMode="NoResize"
  ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Icon="Assets/app.ico"
- Foreground="{StaticResource TextPrimary}" FontFamily="{StaticResource Body}" FontSize="13"
- UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Opacity="0">
- <Window.Resources>
-  <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
-  <Style x:Key="Pill" TargetType="Button">
-   <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/><Setter Property="Background" Value="{StaticResource Accent}"/>
-   <Setter Property="BorderBrush" Value="{StaticResource Accent}"/><Setter Property="BorderThickness" Value="1"/>
-   <Setter Property="FontFamily" Value="{StaticResource BodyMedium}"/><Setter Property="Padding" Value="18,10"/>
-   <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-    <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="22" Padding="{TemplateBinding Padding}">
-     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+ Background="{StaticResource Bg}" Foreground="{StaticResource TextPrimary}" FontFamily="{StaticResource Body}" FontSize="13"
+ UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+ <WindowChrome.WindowChrome>
+  <WindowChrome CaptionHeight="52" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+ </WindowChrome.WindowChrome>
+ <Border Style="{StaticResource WindowFrame}">
+  <Grid>
+   <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <!-- Title bar -->
+   <Grid>
+    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="{StaticResource Display}" FontWeight="Bold" FontSize="17" Margin="0,4,0,0">
+     <Run Text="R&#x2009;O" Foreground="{StaticResource Accent}"/><Run Text="&#x2009;N&#x2009;E&#x2009;T"/>
+    </TextBlock>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,10,0">
+     <Button Click="CloseClick" Style="{StaticResource Close}" Content="&#xE8BB;" AutomationProperties.Name="Закрыть"/>
+    </StackPanel>
+   </Grid>
+
+   <StackPanel Grid.Row="1" Margin="28,4,28,28">
+    <Image Width="88" Height="88" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"><Image.Source><BitmapImage UriSource="Assets/app.png" DecodePixelWidth="88"/></Image.Source></Image>
+    <TextBlock Margin="0,16,0,0" HorizontalAlignment="Center" Style="{StaticResource Title}" FontSize="22"><Run Foreground="{StaticResource Accent}" Text="ro"/><Run Text="net"/></TextBlock>
+    <TextBlock x:Name="VersionText" Margin="0,6,0,0" HorizontalAlignment="Center" Style="{StaticResource Caption}"/>
+    <Border Style="{StaticResource Card}" Margin="0,20,0,18" Padding="20,16">
+     <StackPanel>
+      <TextBlock TextAlignment="Center" LineHeight="20" Foreground="{StaticResource TextSecondary}"
+       Text="Открывает YouTube, Discord и Roblox без VPN. Работает в любом браузере и приложении. Telegram подключается через отдельный прокси."/>
+      <TextBlock Margin="0,12,0,0" TextAlignment="Center" Style="{StaticResource Caption}" Foreground="{StaticResource TextMuted}"
+       Text="При включении обхода Windows попросит права администратора."/>
+     </StackPanel>
     </Border>
-    <ControlTemplate.Triggers>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".88"/></Trigger>
-     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".75"/></Trigger>
-     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#8AB4FF"/></Trigger>
-    </ControlTemplate.Triggers>
-   </ControlTemplate></Setter.Value></Setter>
-  </Style>
- </Window.Resources>
- <Grid Margin="24" RenderTransformOrigin="0.5,0.5">
-  <Grid.RenderTransform><ScaleTransform x:Name="Scale" ScaleX="0.94" ScaleY="0.94"/></Grid.RenderTransform>
-  <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Stroke}" BorderThickness="1" CornerRadius="24" MouseLeftButtonDown="Drag">
-   
-   <StackPanel Margin="28,28,28,24">
-    <Image Width="96" Height="96" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"><Image.Source><BitmapImage UriSource="Assets/app.png" DecodePixelWidth="96"/></Image.Source></Image>
-    <TextBlock Margin="0,16,0,0" HorizontalAlignment="Center" FontFamily="{StaticResource DisplayMedium}" FontSize="22"><Run Foreground="{StaticResource Accent}" Text="ro"/><Run Text="net"/></TextBlock>
-    <TextBlock x:Name="VersionText" Margin="0,6,0,0" HorizontalAlignment="Center" Foreground="{StaticResource TextSecondary}" FontSize="12"/>
-    <TextBlock Margin="0,20,0,0" TextAlignment="Center" LineHeight="20" Foreground="{StaticResource TextSecondary}"
-     Text="Открывает YouTube, Discord и Roblox без VPN. Работает в любом браузере и приложении. Telegram подключается через отдельный прокси."/>
-    <TextBlock Margin="0,12,0,0" TextAlignment="Center" LineHeight="20" Foreground="{StaticResource TextMuted}" FontSize="12"
-     Text="При включении обхода Windows попросит права администратора."/>
-    <Button Style="{StaticResource Pill}" Content="Закрыть" Margin="0,24,0,0" HorizontalAlignment="Stretch" IsDefault="True" Click="CloseClick"/>
+    <Button Style="{StaticResource Primary}" Content="Закрыть" HorizontalAlignment="Stretch" IsDefault="True" Click="CloseClick"/>
    </StackPanel>
-  </Border>
- </Grid>
+  </Grid>
+ </Border>
 </Window>

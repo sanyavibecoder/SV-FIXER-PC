@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
@@ -86,6 +86,26 @@ static void CheckSystemProfile()
         !EngineManager.IsValidInterfaceArgument("--wf-iface=20 --x"), "--wf-iface must accept digits only.");
     Check(BypassProfiles.Find("mix-3-99") is null && BypassProfiles.Find("mix-03-01") is null,
         "The broker must reject invalid and noncanonical mixed profile IDs.");
+    var first = BypassProfiles.For(BypassProfiles.All);
+    Check(first[0].Family == "seqovl-4pda" && first[1].Family == "seqovl-alt2" && first[2].Family == "fakedsplit",
+        "Flowseal families must be tried first.");
+    string line(string id) => string.Join(' ', BypassProfiles.Find(id)!.Arguments);
+    Check(line("seqovl-4pda-3").Contains("--dpi-desync-split-seqovl=568 --dpi-desync-split-pos=1 --dpi-desync-split-seqovl-pattern=tls_clienthello_4pda_to.bin") &&
+        line("seqovl-4pda-3").Contains("--ip-id=zero --dpi-desync=multisplit --dpi-desync-split-seqovl=681") &&
+        line("seqovl-alt2-3").Contains("--dpi-desync-split-seqovl=652 --dpi-desync-split-pos=2") &&
+        line("fakedsplit-3").Contains("--dpi-desync=fake,fakedsplit --dpi-desync-repeats=6 --dpi-desync-fooling=ts --dpi-desync-fakedsplit-pattern=0x00") &&
+        line("seqovl-4pda-3").Contains("--dpi-desync-fake-discord=ACTIVE_DISCORD_UDP.bin --dpi-desync-fake-stun=ACTIVE_DISCORD_UDP.bin"),
+        "Flowseal family arguments must match upstream general*.bat.");
+    Check(BypassProfiles.Catalog.All(item => item.Arguments.Count(arg => arg.StartsWith("--filter-tcp=", StringComparison.Ordinal) ||
+            arg.StartsWith("--filter-udp=", StringComparison.Ordinal)) ==
+        item.Arguments.Count(arg => arg.StartsWith("--ipset-exclude-ip=", StringComparison.Ordinal))),
+        "Every rule must keep the local network guard.");
+    Check(BypassProfiles.Catalog.All(item => !item.Arguments.Any(arg => arg.Contains("rbxcdn", StringComparison.Ordinal))),
+        "rbxcdn.com must not be desynchronised.");
+    var wide = BypassProfiles.Variants(BypassProfiles.Find("seqovl-4pda-3")!, BypassTargets.Discord)
+        .First(item => item.Id.EndsWith("a", StringComparison.Ordinal) || item.Id.EndsWith("b", StringComparison.Ordinal));
+    Check(BypassProfiles.Find(wide.Id)?.Id == wide.Id && BypassProfiles.Find("mix-3-0a") is not null && BypassProfiles.Find("mix-3-01") is not null,
+        "Mixed ids must keep old digits and accept base-36 family characters.");
     var excepted = BypassProfiles.WithExceptions(mixture, BypassProfiles.ParseExceptions("YouTube.COM.\r\ndiscord.com youtube.com"));
     Check(BypassProfiles.Find(excepted.Id)?.Arguments.SequenceEqual(excepted.Arguments) == true &&
         excepted.Arguments.Count(arg => arg == "--hostlist-exclude-domains=discord.com,youtube.com") ==

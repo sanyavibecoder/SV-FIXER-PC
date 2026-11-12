@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Interop;
@@ -133,7 +133,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Не получилось запустить установленную копию: " + ex.Message, "ronet111", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Dialog.ShowMessage("Не получилось запустить установленную копию: " + ex.Message);
         }
     }
 }
