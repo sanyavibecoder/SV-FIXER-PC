@@ -5,6 +5,61 @@
  ShowInTaskbar="True" WindowStartupLocation="CenterScreen" Icon="Assets/app.ico"
  Background="{StaticResource Bg}" Foreground="{StaticResource TextPrimary}" FontFamily="{StaticResource Body}" FontSize="13"
  UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+ <Window.Resources>
+  <!-- Монохромная установка: чёрный, белый и серые; синий только у полосы загрузки. -->
+  <Style x:Key="Go" TargetType="Button">
+   <Setter Property="Foreground" Value="#0A0A0B"/><Setter Property="FontFamily" Value="{StaticResource BodyMedium}"/><Setter Property="FontSize" Value="15"/>
+   <Setter Property="Height" Value="52"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="Face" Background="#F2F2F3" CornerRadius="26"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="#FFFFFF"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="Background" Value="#FFFFFF"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".8"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Face" Property="Opacity" Value=".4"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="LinkButton" TargetType="Button">
+   <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/><Setter Property="FontFamily" Value="{StaticResource Body}"/><Setter Property="FontSize" Value="12"/>
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Background="Transparent" Padding="10,8"><ContentPresenter HorizontalAlignment="Center"/></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource TextPrimary}"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Foreground" Value="{StaticResource TextPrimary}"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="MonoCheck" TargetType="CheckBox" BasedOn="{StaticResource Check}">
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+    <StackPanel Orientation="Horizontal" Background="Transparent">
+     <Border x:Name="Box" Width="20" Height="20" CornerRadius="6" BorderThickness="1" BorderBrush="{StaticResource StrokeHigh}" Background="#0E0E10">
+      <Path x:Name="Tick" Data="M5,10 L8.5,13.5 L15,6.5" Stroke="#0A0A0B" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed"/>
+     </Border>
+     <ContentPresenter Margin="12,0,0,0" VerticalAlignment="Center"/>
+    </StackPanel>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="Background" Value="#F2F2F3"/><Setter TargetName="Box" Property="BorderBrush" Value="#F2F2F3"/><Setter TargetName="Tick" Property="Visibility" Value="Visible"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#8A8A90"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#8A8A90"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="TextBox">
+   <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/><Setter Property="CaretBrush" Value="{StaticResource TextPrimary}"/>
+   <Setter Property="SelectionBrush" Value="#55555B"/><Setter Property="Padding" Value="14,10"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
+    <Border x:Name="Box" Background="#0E0E10" BorderBrush="{StaticResource Stroke}" BorderThickness="1" CornerRadius="16">
+     <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource StrokeHigh}"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#8A8A90"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
  <WindowChrome.WindowChrome>
   <WindowChrome CaptionHeight="52" ResizeBorderThickness="0" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
  </WindowChrome.WindowChrome>
@@ -13,9 +68,8 @@
    <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <!-- Title bar -->
    <Grid>
-    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="{StaticResource Display}" FontWeight="Bold" FontSize="17" Margin="0,4,0,0">
-     <Run Text="R&#x2009;O" Foreground="{StaticResource Accent}"/><Run Text="&#x2009;N&#x2009;E&#x2009;T"/>
-    </TextBlock>
+    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="{StaticResource Display}" FontWeight="Bold" FontSize="17" Margin="0,4,0,0"
+     Text="R&#x2009;O&#x2009;N&#x2009;E&#x2009;T"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,10,0">
      <Button Click="MinimizeClick" Style="{StaticResource Icon}" Content="&#xE921;" AutomationProperties.Name="Свернуть"/>
      <Button Click="CloseClick" Style="{StaticResource Close}" Content="&#xE8BB;" AutomationProperties.Name="Закрыть"/>
@@ -23,13 +77,13 @@
    </Grid>
 
    <StackPanel Grid.Row="1" Margin="28,8,28,28">
-    <TextBlock HorizontalAlignment="Center" Style="{StaticResource Title}"><Run Text="Установка "/><Run Foreground="{StaticResource Accent}" Text="ro"/><Run Text="net111"/></TextBlock>
+    <TextBlock HorizontalAlignment="Center" Style="{StaticResource Title}" Text="Установка ronet111"/>
     <TextBlock Margin="0,10,0,0" TextAlignment="Center" Style="{StaticResource Caption}" FontSize="13" LineHeight="20"
-     Text="Поставим ronet111 на этот компьютер, чтобы он запускался одним кликом."/>
+     Text="Один клик, и ronet111 готов к работе."/>
 
     <Grid Margin="0,22,0,0">
      <StackPanel x:Name="FormPanel">
-      <Border Style="{StaticResource Card}" Margin="0" Padding="20,18">
+      <Border x:Name="OptionsCard" Style="{StaticResource Card}" Margin="0,0,0,18" Padding="20,18" Visibility="Collapsed">
        <StackPanel>
         <TextBlock Text="Папка" Margin="0,0,0,8" Style="{StaticResource Caption}"/>
         <Grid>
@@ -43,14 +97,14 @@
         </StackPanel>
         <TextBlock Margin="0,12,0,0" Style="{StaticResource Caption}" Foreground="{StaticResource TextMuted}"
          Text="Внутри папки ronet111 будут программа и подпапка data с настройками."/>
-        <TextBlock x:Name="ErrorText" Margin="0,10,0,0" Style="{StaticResource Caption}" Foreground="#F87171" Visibility="Collapsed"/>
-        <CheckBox x:Name="DesktopBox" Style="{StaticResource Check}" Content="Ярлык на рабочем столе" IsChecked="True" Margin="0,18,0,0"/>
-        <CheckBox x:Name="StartBox" Style="{StaticResource Check}" Content="Ярлык в меню «Пуск»" IsChecked="True" Margin="0,12,0,0"/>
+        <CheckBox x:Name="DesktopBox" Style="{StaticResource MonoCheck}" Content="Ярлык на рабочем столе" IsChecked="True" Margin="0,18,0,0"/>
+        <CheckBox x:Name="StartBox" Style="{StaticResource MonoCheck}" Content="Ярлык в меню «Пуск»" IsChecked="True" Margin="0,12,0,0"/>
        </StackPanel>
       </Border>
-      <Button x:Name="InstallButton" Style="{StaticResource Primary}" Content="Установить" Margin="0,18,0,0" HorizontalAlignment="Stretch" IsDefault="True" Click="InstallClick"/>
+      <Button x:Name="InstallButton" Style="{StaticResource Go}" Content="Установить" IsDefault="True" Click="InstallClick"/>
+      <TextBlock x:Name="ErrorText" Margin="0,12,0,0" TextAlignment="Center" Style="{StaticResource Caption}" Foreground="#F87171" Visibility="Collapsed"/>
+      <Button x:Name="OptionsButton" Style="{StaticResource LinkButton}" Content="Параметры" Margin="0,6,0,0" HorizontalAlignment="Center" Click="OptionsClick"/>
      </StackPanel>
-
      <Border x:Name="ProgressPanel" Style="{StaticResource Card}" Margin="0" Visibility="Collapsed" VerticalAlignment="Center">
       <StackPanel>
        <TextBlock x:Name="PercentText" Text="Устанавливаю… 0%" HorizontalAlignment="Center" Style="{StaticResource Heading}"/>

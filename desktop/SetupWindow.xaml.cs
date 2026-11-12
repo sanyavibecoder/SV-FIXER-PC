@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media.Animation;
 
 namespace ronet111;
 
@@ -40,6 +39,14 @@ public partial class SetupWindow : Window
     {
         ErrorText.Text = message ?? "";
         ErrorText.Visibility = message is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OptionsClick(object sender, RoutedEventArgs e) => SetOptions(OptionsCard.Visibility != Visibility.Visible);
+
+    private void SetOptions(bool open)
+    {
+        OptionsCard.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        OptionsButton.Content = open ? "Скрыть параметры" : "Параметры";
     }
 
     private void BrowseClick(object sender, RoutedEventArgs e)
@@ -116,17 +123,10 @@ public partial class SetupWindow : Window
         }
     }
 
-    private void SetProgress(double fraction, bool animate)
+    private void SetProgress(double fraction)
     {
         shown = Math.Clamp(fraction, 0, 1);
-        if (animate)
-            Bar.BeginAnimation(System.Windows.Controls.Primitives.RangeBase.ValueProperty, new DoubleAnimation(shown, TimeSpan.FromMilliseconds(220))
-            { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
-        else
-        {
-            Bar.BeginAnimation(System.Windows.Controls.Primitives.RangeBase.ValueProperty, null);
-            Bar.Value = shown;
-        }
+        Bar.Value = shown;
         PercentText.Text = shown >= 1 ? "Готово" : $"Устанавливаю… {(int)(shown * 100)}%";
         if (shown >= 1) StatusText.Text = "Готово, запускаю";
     }
@@ -142,20 +142,21 @@ public partial class SetupWindow : Window
 
     private async void InstallClick(object sender, RoutedEventArgs e)
     {
-        if (installing || !TryResolveDirectory(out var dir)) return;
+        if (installing) return;
+        if (!TryResolveDirectory(out var dir)) { SetOptions(true); return; }
         bool desktop = DesktopBox.IsChecked == true, start = StartBox.IsChecked == true;
 
         ShowError(null);
-        SetProgress(0, false);
+        SetProgress(0);
         SetBusy(true);
-        var progress = new Progress<double>(v => { if (v > shown) SetProgress(v, true); });
+        var progress = new Progress<double>(v => { if (v > shown) SetProgress(v); });
         var status = new Progress<string>(text => { if (!installFinished) StatusText.Text = text; });
         try
         {
             await Task.Run(() => Installation.InstallAsync(dir, desktop, start, progress, CancellationToken.None, status));
             installFinished = true;
             await Task.Delay(50); // дать Progress<T> доставить последние значения
-            SetProgress(1, true);
+            SetProgress(1);
             Installed = true;
             InstalledExe = Installation.InstalledExe;
             await Task.Delay(650);
