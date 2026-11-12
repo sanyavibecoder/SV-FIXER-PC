@@ -1,0 +1,27 @@
+﻿<Application x:Class="ronet111.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:ronet111">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Assets/Vectors.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <!-- Palette from FIXER (FIXROBLOXAPK res/values/styles.xml). -->
+            <SolidColorBrush x:Key="Bg" Color="#0A0A0B"/>
+            <SolidColorBrush x:Key="Surface" Color="#141416"/>
+            <SolidColorBrush x:Key="SurfaceHigh" Color="#1A1A1D"/>
+            <SolidColorBrush x:Key="Stroke" Color="#1F1F23"/>
+            <SolidColorBrush x:Key="StrokeHigh" Color="#34343B"/>
+            <SolidColorBrush x:Key="TextPrimary" Color="#F2F2F3"/>
+            <SolidColorBrush x:Key="TextSecondary" Color="#8A8A90"/>
+            <SolidColorBrush x:Key="TextMuted" Color="#55555B"/>
+            <SolidColorBrush x:Key="Accent" Color="#3B82F6"/>
+            <SolidColorBrush x:Key="AccentSoft" Color="#1A2B4A"/>
+            <FontFamily x:Key="Body">pack://application:,,,/Assets/Fonts/#Inter</FontFamily>
+            <FontFamily x:Key="BodyMedium">pack://application:,,,/Assets/Fonts/#Inter Medium</FontFamily>
+            <FontFamily x:Key="Display">pack://application:,,,/Assets/Fonts/#Unbounded</FontFamily>
+            <FontFamily x:Key="DisplayMedium">pack://application:,,,/Assets/Fonts/#Unbounded Medium</FontFamily>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

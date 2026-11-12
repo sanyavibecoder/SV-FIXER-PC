@@ -1,0 +1,185 @@
+<?xml version="1.0" ?>
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  
+
+  <!-- Converted from FIXROBLOXAPK Android vector drawables. -->
+  
+
+  <DrawingImage x:Key="Mascot">
+    <DrawingImage.Drawing>
+      <DrawingGroup>
+        <GeometryDrawing Brush="Transparent" Geometry="M0,0 H836.4 V636.4 H0 Z"/>
+        <DrawingGroup>
+          <DrawingGroup.Transform>
+            <TransformGroup>
+              <ScaleTransform ScaleX="1" ScaleY="1" CenterX="0" CenterY="0"/>
+              <RotateTransform Angle="0" CenterX="0" CenterY="0"/>
+              <TranslateTransform X="0" Y="0"/>
+            </TransformGroup>
+          </DrawingGroup.Transform>
+          <DrawingGroup>
+            <DrawingGroup.Transform>
+              <TransformGroup>
+                <ScaleTransform ScaleX="1" ScaleY="1" CenterX="0" CenterY="0"/>
+                <RotateTransform Angle="0" CenterX="0" CenterY="0"/>
+                <TranslateTransform X="-7.27" Y="0"/>
+              </TransformGroup>
+            </DrawingGroup.Transform>
+            <GeometryDrawing Brush="#FF16212B" Geometry="F1 M215,545Q420,470 650,495Q715,560 700,610L190,610Q170,575 215,545Z"/>
+            <GeometryDrawing Brush="#FF8F3F0D" Geometry="F1 M85,260Q95,150 200,115Q300,70 430,52Q600,40 700,130Q760,210 765,340L700,395L640,335L330,315L255,335L245,450L225,520L170,500Q120,440 100,340Z"/>
+            <GeometryDrawing Brush="#FFF3F3F3" Geometry="F1 M250,335Q250,235 335,208L520,192Q645,192 668,292L668,440Q668,482 628,500L335,560Q262,565 256,500Z"/>
+            <GeometryDrawing Brush="#99D6D6DA" Geometry="F1 M560,215Q665,215 668,300L668,440Q668,482 628,500L560,515Q620,400 560,215Z"/>
+            <DrawingGroup>
+              <DrawingGroup.Transform>
+                <TransformGroup>
+                  <ScaleTransform ScaleX="1" ScaleY="1" CenterX="420" CenterY="330"/>
+                  <RotateTransform Angle="0" CenterX="420" CenterY="330"/>
+                  <TranslateTransform X="0" Y="0"/>
+                </TransformGroup>
+              </DrawingGroup.Transform>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M190,380Q200,330 240,310">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#FFA94F14" Thickness="60" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M120,330Q130,250 190,215">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#FFB9591A" Thickness="75" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M150,250Q190,170 270,150">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#FFC9691A" Thickness="80" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M610,150Q705,230 715,355">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#FFA94F14" Thickness="66" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M560,135Q665,205 675,320">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#FFC9691A" Thickness="66" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M505,125Q600,190 615,280">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#FFD6761D" Thickness="60" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M300,130Q420,55 560,80Q680,105 725,230">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#FFB9591A" Thickness="78" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M285,175Q390,105 520,112Q640,125 690,215">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#FFD6761D" Thickness="80" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M300,150Q320,240 405,295">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#FFD97B1F" Thickness="90" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M300,100Q420,55 540,85M320,165Q330,235 395,280M150,245Q190,180 260,165">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#B2F2B24A" Thickness="10" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M610,160Q695,225 705,330M565,150Q655,210 665,300M130,320Q140,260 185,230">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#99F2B24A" Thickness="9" StartLineCap="Round" EndLineCap="Round" LineJoin="Round"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+            </DrawingGroup>
+            <DrawingGroup>
+              <DrawingGroup.Transform>
+                <TransformGroup>
+                  <ScaleTransform ScaleX="1" ScaleY="1" CenterX="385" CenterY="345"/>
+                  <RotateTransform Angle="-14" CenterX="385" CenterY="345"/>
+                  <TranslateTransform X="0" Y="0"/>
+                </TransformGroup>
+              </DrawingGroup.Transform>
+              <GeometryDrawing Brush="#FF0B0B0C" Geometry="F1 M216,325H364Q380,325 380,341V409Q380,425 364,425H216Q200,425 200,409V341Q200,325 216,325Z M408,325H556Q572,325 572,341V409Q572,425 556,425H408Q392,425 392,409V341Q392,325 408,325Z M365,335H410V349H365Z M171,332H204Q210,332 210,338V340Q210,346 204,346H171Q165,346 165,340V338Q165,332 171,332Z"/>
+              <GeometryDrawing Brush="#00000000" Geometry="F1 M235,350L300,345M425,350L490,345">
+                <GeometryDrawing.Pen>
+                  <Pen Brush="#40FFFFFF" Thickness="9" StartLineCap="Round" EndLineCap="Round" LineJoin="Miter"/>
+                </GeometryDrawing.Pen>
+              </GeometryDrawing>
+            </DrawingGroup>
+            <GeometryDrawing Brush="#00000000" Geometry="F1 M378,490Q432,492 487,447">
+              <GeometryDrawing.Pen>
+                <Pen Brush="#FF111111" Thickness="10" StartLineCap="Round" EndLineCap="Round" LineJoin="Miter"/>
+              </GeometryDrawing.Pen>
+            </GeometryDrawing>
+          </DrawingGroup>
+        </DrawingGroup>
+      </DrawingGroup>
+    </DrawingImage.Drawing>
+  </DrawingImage>
+  
+
+  <DrawingImage x:Key="Telegram">
+    <DrawingImage.Drawing>
+      <DrawingGroup>
+        <GeometryDrawing Brush="Transparent" Geometry="M0,0 H24 V24 H0 Z"/>
+        <DrawingGroup>
+          <DrawingGroup.Transform>
+            <TransformGroup>
+              <ScaleTransform ScaleX="1" ScaleY="1" CenterX="0" CenterY="0"/>
+              <RotateTransform Angle="0" CenterX="0" CenterY="0"/>
+              <TranslateTransform X="0" Y="0"/>
+            </TransformGroup>
+          </DrawingGroup.Transform>
+          <GeometryDrawing Brush="#FFF3F3F3" Geometry="F1 M21.6,3.2 2.9,10.4c-1,0.4 -1,1.8 0.1,2.1l4.6,1.4 1.8,5.6c0.3,0.9 1.4,1.1 2,0.4l2.5,-2.6 4.6,3.4c0.8,0.6 1.9,0.1 2.1,-0.8L23.6,4.6C23.9,3.5 22.7,2.8 21.6,3.2ZM9.6,14.6 18.4,7.4 10.9,15.6 10.6,18.4Z"/>
+        </DrawingGroup>
+      </DrawingGroup>
+    </DrawingImage.Drawing>
+  </DrawingImage>
+  
+
+  <DrawingImage x:Key="Heart">
+    <DrawingImage.Drawing>
+      <DrawingGroup>
+        <GeometryDrawing Brush="Transparent" Geometry="M0,0 H24 V24 H0 Z"/>
+        <DrawingGroup>
+          <DrawingGroup.Transform>
+            <TransformGroup>
+              <ScaleTransform ScaleX="1" ScaleY="1" CenterX="0" CenterY="0"/>
+              <RotateTransform Angle="0" CenterX="0" CenterY="0"/>
+              <TranslateTransform X="0" Y="0"/>
+            </TransformGroup>
+          </DrawingGroup.Transform>
+          <GeometryDrawing Brush="#FFF2545B" Geometry="F1 M12,21.4 10.6,20.1C5.4,15.4 2,12.3 2,8.5 2,5.4 4.4,3 7.5,3c1.7,0 3.4,0.8 4.5,2.1C13.1,3.8 14.8,3 16.5,3 19.6,3 22,5.4 22,8.5c0,3.8 -3.4,6.9 -8.6,11.6Z"/>
+        </DrawingGroup>
+      </DrawingGroup>
+    </DrawingImage.Drawing>
+  </DrawingImage>
+  
+
+  <DrawingImage x:Key="Info">
+    <DrawingImage.Drawing>
+      <DrawingGroup>
+        <GeometryDrawing Brush="Transparent" Geometry="M0,0 H24 V24 H0 Z"/>
+        <DrawingGroup>
+          <DrawingGroup.Transform>
+            <TransformGroup>
+              <ScaleTransform ScaleX="1" ScaleY="1" CenterX="0" CenterY="0"/>
+              <RotateTransform Angle="0" CenterX="0" CenterY="0"/>
+              <TranslateTransform X="0" Y="0"/>
+            </TransformGroup>
+          </DrawingGroup.Transform>
+          <GeometryDrawing Brush="#00000000" Geometry="F1 M12,2.75a9.25,9.25 0 1,0 0,18.5a9.25,9.25 0 1,0 0,-18.5Z">
+            <GeometryDrawing.Pen>
+              <Pen Brush="#FFF3F3F3" Thickness="1.8" StartLineCap="Flat" EndLineCap="Flat" LineJoin="Miter"/>
+            </GeometryDrawing.Pen>
+          </GeometryDrawing>
+          <GeometryDrawing Brush="#FFF3F3F3" Geometry="F1 M12,6.6a1.25,1.25 0 1,0 0,2.5a1.25,1.25 0 1,0 0,-2.5ZM10.9,10.6h2.2v6.9h-2.2Z"/>
+        </DrawingGroup>
+      </DrawingGroup>
+    </DrawingImage.Drawing>
+  </DrawingImage>
+  
+
+</ResourceDictionary>

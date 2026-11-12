@@ -1,0 +1,13 @@
+/desktop/bin/
+/desktop/obj/
+/network/bin/
+/network/obj/
+/tests/*/bin/
+/tests/*/obj/
+/tools/*/bin/
+/tools/*/obj/
+/artifacts/
+/upstream/
+/ronet-diagnostics.json
+*.user
+.vs/

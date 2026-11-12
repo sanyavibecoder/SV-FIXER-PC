@@ -1,0 +1,25 @@
+name: Windows build
+
+on: [push, pull_request]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet build desktop/ronet111.csproj -c Release -warnaserror
+      - run: dotnet build tools/ronet-probe/ronet-probe.csproj -c Release -warnaserror
+      - run: dotnet run --project tests/Ronet.Network.Tests/Ronet.Network.Tests.csproj -c Release
+      - run: dotnet run --project tests/Ronet.Network.Tests/Ronet.Network.Tests.csproj -c Release -- --check-catalog desktop/bin/Release/net10.0-windows/zapret
+      - run: ./installer/build.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ronet111-win-x64-installer
+          path: artifacts/installers/*.msi
+          if-no-files-found: error

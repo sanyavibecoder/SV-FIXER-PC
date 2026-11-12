@@ -1,0 +1,98 @@
+<Window x:Class="ronet111.SetupWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Установка ronet111" Width="480" SizeToContent="Height"
+ WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
+ ShowInTaskbar="True" WindowStartupLocation="CenterScreen" Icon="Assets/app.ico"
+ Foreground="{StaticResource TextPrimary}" FontFamily="{StaticResource Body}" FontSize="13"
+ UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Opacity="0">
+ <Window.Resources>
+  <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+  <Style x:Key="Pill" TargetType="Button">
+   <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/><Setter Property="Background" Value="{StaticResource Accent}"/>
+   <Setter Property="BorderBrush" Value="{StaticResource Accent}"/><Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="FontFamily" Value="{StaticResource BodyMedium}"/><Setter Property="Padding" Value="18,10"/>
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="22" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".88"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".75"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#8AB4FF"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Ghost" TargetType="Button" BasedOn="{StaticResource Pill}">
+   <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="{StaticResource StrokeHigh}"/>
+   <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
+  </Style>
+  <Style TargetType="CheckBox">
+   <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Margin" Value="0,8,0,0"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+    <StackPanel Orientation="Horizontal" Background="Transparent">
+     <Border x:Name="Box" Width="18" Height="18" CornerRadius="5" BorderThickness="1" BorderBrush="{StaticResource StrokeHigh}" Background="{StaticResource SurfaceHigh}">
+      <Path x:Name="Tick" Data="M4,9 L7.5,12.5 L14,5.5" Stroke="White" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed"/>
+     </Border>
+     <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/>
+    </StackPanel>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsChecked" Value="True">
+      <Setter TargetName="Box" Property="Background" Value="{StaticResource Accent}"/>
+      <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}"/>
+      <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+     </Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#8AB4FF"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <Grid Margin="24" RenderTransformOrigin="0.5,0.5">
+  <Grid.RenderTransform><ScaleTransform x:Name="Scale" ScaleX="0.94" ScaleY="0.94"/></Grid.RenderTransform>
+  <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Stroke}" BorderThickness="1" CornerRadius="24" MouseLeftButtonDown="Drag">
+   <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="4" Direction="270" Opacity=".55" Color="Black"/></Border.Effect>
+   <StackPanel Margin="32">
+    <Image Source="Assets/app.png" Width="80" Height="80" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+    <TextBlock Margin="0,18,0,0" HorizontalAlignment="Center" FontFamily="{StaticResource DisplayMedium}" FontSize="20"><Run Text="Установка "/><Run Foreground="{StaticResource Accent}" Text="ro"/><Run Text="net111"/></TextBlock>
+    <TextBlock Margin="0,10,0,0" TextAlignment="Center" LineHeight="20" Foreground="{StaticResource TextSecondary}"
+     Text="Поставим ronet111 на этот компьютер, чтобы он запускался одним кликом."/>
+
+    <Grid Margin="0,22,0,0">
+     <StackPanel x:Name="FormPanel">
+      <TextBlock Text="Папка" Margin="0,0,0,8" Foreground="{StaticResource TextSecondary}" FontSize="12"/>
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <Border Background="{StaticResource SurfaceHigh}" BorderBrush="{StaticResource Stroke}" BorderThickness="1" CornerRadius="12" Padding="12,0">
+        <TextBox x:Name="PathBox" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextPrimary}"
+         CaretBrush="{StaticResource TextPrimary}" SelectionBrush="{StaticResource Accent}" FontFamily="{StaticResource Body}" FontSize="13"
+         VerticalContentAlignment="Center" Height="38" TextChanged="PathChanged"/>
+       </Border>
+       <Button x:Name="BrowseButton" Grid.Column="1" Style="{StaticResource Ghost}" Content="Обзор…" Margin="8,0,0,0" Padding="16,9" Click="BrowseClick"/>
+      </Grid>
+      <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+       <Button x:Name="DesktopFolderButton" Style="{StaticResource Ghost}" Content="На рабочий стол" Padding="14,6" FontSize="12" Click="DesktopFolderClick"/>
+       <Button x:Name="DefaultFolderButton" Style="{StaticResource Ghost}" Content="По умолчанию" Padding="14,6" FontSize="12" Margin="8,0,0,0" Click="DefaultFolderClick"/>
+      </StackPanel>
+      <TextBlock Margin="0,10,0,0" Foreground="{StaticResource TextSecondary}" FontSize="11.5"
+       Text="Внутри папки ronet111 будут программа и подпапка data с настройками."/>
+      <TextBlock x:Name="ErrorText" Margin="0,10,0,0" Foreground="#F87171" FontSize="12" Visibility="Collapsed"/>
+
+      <CheckBox x:Name="DesktopBox" Content="Ярлык на рабочем столе" IsChecked="True" Margin="0,16,0,0"/>
+      <CheckBox x:Name="StartBox" Content="Ярлык в меню «Пуск»" IsChecked="True" Margin="0,12,0,0"/>
+
+      <Button x:Name="InstallButton" Style="{StaticResource Pill}" Content="Установить" Margin="0,26,0,0" HorizontalAlignment="Stretch" IsDefault="True" Click="InstallClick"/>
+     </StackPanel>
+
+     <StackPanel x:Name="ProgressPanel" Visibility="Collapsed" VerticalAlignment="Center">
+      <TextBlock x:Name="PercentText" Text="Устанавливаю… 0%" HorizontalAlignment="Center" FontFamily="{StaticResource BodyMedium}" FontSize="14"/>
+      <Border x:Name="Track" Height="6" CornerRadius="3" Margin="0,16,0,0" Background="{StaticResource SurfaceHigh}" SizeChanged="TrackSizeChanged">
+       <Border x:Name="Fill" Width="0" HorizontalAlignment="Left" CornerRadius="3" Background="{StaticResource Accent}"/>
+      </Border>
+      <TextBlock x:Name="StatusText" Text="Готовлюсь" Margin="0,14,0,0" HorizontalAlignment="Center" Foreground="{StaticResource TextSecondary}" FontSize="12"/>
+     </StackPanel>
+    </Grid>
+   </StackPanel>
+  </Border>
+ </Grid>
+</Window>

@@ -1,0 +1,66 @@
+[CmdletBinding()]
+param(
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [string] $Version = '1.5.0',
+    [ValidatePattern('^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')]
+    [string] $UpdateRepository = '',
+    [string] $OutputDirectory
+)
+
+$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+if (!$OutputDirectory) {
+    $OutputDirectory = Join-Path $projectRoot 'artifacts/portable'
+}
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$toolchain = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (!$toolchain) { throw 'Install Visual Studio Build Tools with Desktop development with C++.' }
+$vcvars = Join-Path $toolchain 'VC/Auxiliary/Build/vcvars64.bat'
+
+$tempRoot = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath
+$stagingName = 'ronet-portable-' + [Guid]::NewGuid().ToString('N')
+$staging = Join-Path $tempRoot $stagingName
+New-Item -ItemType Directory -Path $staging | Out-Null
+try {
+    $payload = Join-Path $staging 'payload'
+    dotnet publish (Join-Path $projectRoot 'desktop/ronet111.csproj') -c Release -r win-x64 --self-contained true `
+        --artifacts-path (Join-Path $staging 'dotnet') -o $payload `
+        "-p:Version=$Version" "-p:UpdateRepository=$UpdateRepository" -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true `
+        -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -warnaserror
+    if ($LASTEXITCODE -ne 0) { throw 'Could not publish the single-file application.' }
+    $files = @(Get-ChildItem -LiteralPath $payload -Recurse -File)
+    if ($files.Count -ne 1 -or $files[0].Name -ne 'ronet111.exe') {
+        throw 'Portable application has files outside the bundle.'
+    }
+
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'portable.cpp') -Destination $staging
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'desktop/Assets/app.ico') -Destination (Join-Path $staging 'app.ico')
+    Set-Content -LiteralPath (Join-Path $staging 'payload.rc') -Value @('1 ICON "app.ico"', '101 RCDATA "payload\\ronet111.exe"') -Encoding ascii
+    @"
+@echo off
+cd /d "%~dp0"
+call "$vcvars" >nul
+if errorlevel 1 exit /b 1
+rc /nologo /fo payload.res payload.rc
+if errorlevel 1 exit /b 1
+cl /nologo /utf-8 /std:c++17 /O2 /EHsc /MT /W4 /WX portable.cpp payload.res /link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /OUT:ronet111.exe advapi32.lib ole32.lib shell32.lib user32.lib
+"@ | Set-Content -LiteralPath (Join-Path $staging 'build-launcher.cmd') -Encoding ascii
+
+    Push-Location -LiteralPath $staging
+    try {
+        & cmd.exe /d /c (Join-Path $staging 'build-launcher.cmd')
+        if ($LASTEXITCODE -ne 0) { throw 'Could not build the native launcher.' }
+    }
+    finally { Pop-Location }
+
+    New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+    $destination = Join-Path (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath 'ronet111.exe'
+    Copy-Item -LiteralPath (Join-Path $staging 'ronet111.exe') -Destination $destination
+    Get-FileHash -LiteralPath $destination -Algorithm SHA256
+}
+finally {
+    $resolved = (Resolve-Path -LiteralPath $staging).ProviderPath
+    if ((Split-Path -Parent $resolved) -eq $tempRoot -and (Split-Path -Leaf $resolved) -eq $stagingName) {
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}
