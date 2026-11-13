@@ -219,6 +219,9 @@ public sealed class Diagnostics(Routing routing)
 
     private static bool IsMediaUrl(Uri uri) => SafeHttps(uri, "googlevideo.com") && uri.AbsolutePath == "/videoplayback";
 
+    private static string DnsHint(string host, SocketException error) =>
+        $"DNS не вернул адрес {host} ({error.Message.TrimEnd('.')}). Похоже, DNS провайдера ломает имя: включите «Защищённый DNS».";
+
     public static ProbeResult Unchecked(string scenario, string route, string reason) =>
         new(scenario, route, ProbeStage.Transfer, Failure.None, TimeSpan.Zero, DateTimeOffset.UtcNow, reason);
 
@@ -266,6 +269,13 @@ public sealed class Diagnostics(Routing routing)
             {
                 var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
                 try { await socket.ConnectAsync(context.DnsEndPoint, token).ConfigureAwait(false); }
+                catch (SocketException error) when (error.SocketErrorCode is SocketError.HostNotFound or
+                    SocketError.NoData or SocketError.TryAgain)
+                {
+                    // ConnectAsync resolves the name itself, so a DNS failure lands here and not as NameResolutionError.
+                    socket.Dispose();
+                    throw new RouteException(ProbeStage.Dns, Failure.Dns, DnsHint(context.DnsEndPoint.Host, error));
+                }
                 catch
                 {
                     socket.Dispose();

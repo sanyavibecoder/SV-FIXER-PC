@@ -9,9 +9,10 @@ using Microsoft.Win32;
 namespace Ronet.Network;
 
 /// <summary>
-/// Roblox images (place icons, avatars, thumbnails from rbxcdn.com) often fail to load because the provider's DNS
-/// answers badly for the image CDN. While the bypass runs, the direct adapter gets Cloudflare DNS; the previous
-/// servers are saved first and put back on stop. Runs with administrator rights (inside the broker).
+/// Roblox images (rbxcdn.com) and YouTube often fail because the provider's DNS answers badly, and providers also
+/// intercept plain DNS to public servers. While the bypass runs, the direct adapter points at the local
+/// <see cref="DnsForwarder"/> (DNS over HTTPS), with Cloudflare as the fallback; the previous servers are saved first
+/// and put back on stop. Runs with administrator rights (inside the broker).
 /// </summary>
 public static class DnsFix
 {
@@ -25,11 +26,17 @@ public static class DnsFix
     /// <summary>Public DNS is on and the original servers still have to be put back.</summary>
     public static bool Pending(string backup) => File.Exists(backup);
 
-    public static void Apply(string backup)
+    /// <param name="local">Local DoH forwarder listening: on 127.0.0.1 (null), and on [::1] too (true).</param>
+    public static void Apply(string backup, bool? local = null)
     {
         var snapshot = NetworkDiscovery.Read(null);
-        if (!snapshot.HasDirectDefaultPath || snapshot.Direct is not { } adapter)
-            throw new InvalidOperationException("Сеть идёт через VPN или туннель, DNS не меняется.");
+        // Other tunnels (Teredo, a second VPN) do not matter here: DNS is set on the Wi-Fi/Ethernet adapter only.
+        if (snapshot.Direct is not { } adapter)
+            throw new InvalidOperationException("Нет адаптера Wi-Fi или Ethernet, DNS не меняется.");
+        if (snapshot.Happ is not null)
+            throw new InvalidOperationException("Включён Happ, DNS не меняется.");
+        string[] v4 = local is null ? PublicV4 : ["127.0.0.1", PublicV4[0]];
+        string[] v6 = local is true ? ["::1", PublicV6[0]] : PublicV6;
         var network = Find(adapter.Id) ?? throw new InvalidOperationException("Сетевой адаптер не найден.");
         // A backup left for another adapter (the network changed) is put back first, so no adapter keeps our DNS.
         if (File.Exists(backup) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(backup))?.Id != network.Id)
@@ -43,8 +50,8 @@ public static class DnsFix
         }
         try
         {
-            if (Index(network, v6: false) is { } v4) Set("ipv4", v4, PublicV4);
-            if (Index(network, v6: true) is { } v6) Set("ipv6", v6, PublicV6);
+            if (Index(network, v6: false) is { } v4Index) Set("ipv4", v4Index, v4);
+            if (Index(network, v6: true) is { } v6Index) Set("ipv6", v6Index, v6);
             Flush();
         }
         catch
@@ -53,7 +60,7 @@ public static class DnsFix
             throw;
         }
         var now = Find(network.Id)?.GetIPProperties().DnsAddresses.Select(address => address.ToString()) ?? [];
-        if (!now.Contains(PublicV4[0]))
+        if (!now.Contains(v4[0]))
         {
             TryRestore(backup);
             throw new InvalidOperationException("Не удалось применить публичный DNS.");

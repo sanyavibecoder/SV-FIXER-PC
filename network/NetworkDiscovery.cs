@@ -19,10 +19,22 @@ public sealed record NetworkSnapshot(IReadOnlyList<Adapter> DirectAdapters, Adap
     internal long Generation { get; init; }
     internal uint BestIPv4 { get; init; }
     internal uint BestIPv6 { get; init; }
-    internal bool HasActiveTunnel { get; init; }
+    internal bool HasActiveTunnel => Tunnels.Count > 0;
+    /// <summary>Names of the up tunnel/VPN interfaces that take the direct path away.</summary>
+    public IReadOnlyList<string> Tunnels { get; init; } = [];
     public bool HasDirectDefaultPath => Direct is { } adapter && !HasActiveTunnel && Happ is null &&
         (BestIPv4 != 0 || BestIPv6 != 0) &&
         (BestIPv4 == 0 || adapter.IPv4 == BestIPv4) && (BestIPv6 == 0 || adapter.IPv6 == BestIPv6);
+
+    /// <summary>Why there is no direct default path, for the support report; null when there is one.</summary>
+    public string? DirectPathProblem =>
+        HasDirectDefaultPath ? null :
+        Direct is not { } adapter ? "нет адаптера Wi-Fi/Ethernet со шлюзом" :
+        Happ is not null ? "включён Happ" :
+        HasActiveTunnel ? "активен туннель: " + string.Join(", ", Tunnels) :
+        BestIPv4 == 0 && BestIPv6 == 0 ? "Windows не нашла маршрут в интернет" :
+        BestIPv4 != 0 && adapter.IPv4 != BestIPv4 ? $"IPv4 идёт через другой интерфейс (#{BestIPv4})" :
+        $"IPv6 идёт через другой интерфейс (#{BestIPv6}), у адаптера IPv6 {(adapter.IPv6 is null ? "нет" : "#" + adapter.IPv6)}";
 }
 
 public static class NetworkDiscovery
@@ -53,10 +65,11 @@ public static class NetworkDiscovery
         {
             BestIPv4 = bestV4,
             BestIPv6 = bestV6,
-            HasActiveTunnel = active.Any(item => item.Interface.NetworkInterfaceType is
-                NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp ||
-                item.Interface.Description.Contains("Wintun", StringComparison.OrdinalIgnoreCase) ||
-                item.Interface.Description.Contains("WireGuard", StringComparison.OrdinalIgnoreCase))
+            Tunnels = active.Where(item => item.Interface.NetworkInterfaceType is
+                    NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp ||
+                    item.Interface.Description.Contains("Wintun", StringComparison.OrdinalIgnoreCase) ||
+                    item.Interface.Description.Contains("WireGuard", StringComparison.OrdinalIgnoreCase))
+                .Select(item => $"{item.Interface.Name} ({item.Interface.Description})").Order().ToArray()
         };
     }
 

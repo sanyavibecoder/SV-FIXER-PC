@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string] $Version = '1.8.4',
+    [string] $Version = '1.8.5',
     [string] $OutputDirectory,
     [string] $WixPath
 )

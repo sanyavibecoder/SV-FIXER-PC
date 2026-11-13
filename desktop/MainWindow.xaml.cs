@@ -123,7 +123,7 @@ public partial class MainWindow : Window
         RuDirectSwitch.IsChecked = profile.RuDirect;
         // Only a power cut or a killed helper leaves public DNS behind; it is put back on the next stop of the bypass.
         if (DnsFix.Pending(DnsFix.BackupFile(DataDirectory)))
-            AddEvent("С прошлого раза остался публичный DNS. Включи и выключи обход, и я верну твой DNS.");
+            AddEvent("С прошлого раза остался мой DNS. Включи и выключи обход, и я верну твой DNS.");
         ManualChoice.ItemsSource = new ManualScenario[]
         {
             new("Видео на YouTube", "Включи любое видео в браузере на пару минут и перемотай его."),
@@ -556,8 +556,10 @@ public partial class MainWindow : Window
         {
             "Прямой адаптер: " + (network.Direct is { } direct ? $"{direct.Name}, шлюзов {direct.Gateways.Length}" : "нет"),
             "Happ: " + (network.Happ is null ? "нет" : "есть"),
-            "Прямой путь по умолчанию: " + (network.HasDirectDefaultPath ? "да" : "нет"),
-            "DNS: " + routing.DnsDescription
+            "Прямой путь по умолчанию: " + (network.DirectPathProblem is { } problem ? "нет, " + problem : "да"),
+            "DNS: " + routing.DnsDescription,
+            "Защищённый DNS: " + (!profile.RobloxDns ? "выключен" :
+                DnsFix.Pending(DnsFix.BackupFile(DataDirectory)) ? "включён и применён" : "включён, но не применён")
         };
         var checks = results.Select(result =>
             $"{result.Scenario} · {result.Route} · {result.Stage} · {result.Failure} · " +
@@ -658,7 +660,7 @@ public partial class MainWindow : Window
         await engine.StartAsync(strategy, token);
         recovery.Started();
         engineMessage = "Движок запущен.";
-        if (profile.RobloxDns && routing.Snapshot.HasDirectDefaultPath) await ApplyRobloxDnsAsync(token);
+        if (profile.RobloxDns && routing.Snapshot is { Direct: not null, Happ: null }) await ApplyRobloxDnsAsync(token);
         if (profile.RuDirect && routing.Snapshot.Happ is not null) await ApplyRuRoutesAsync(token);
     }
 
@@ -713,7 +715,7 @@ public partial class MainWindow : Window
         try
         {
             await engine.ApplyDnsFixAsync(token);
-            AddEvent("Публичный DNS включён, картинки в Roblox должны загружаться. При выключении верну твой DNS.");
+            AddEvent("Защищённый DNS включён: YouTube и картинки Roblox больше не зависят от DNS провайдера. При выключении верну твой DNS.");
         }
         // DNS is a bonus: whatever goes wrong here, the bypass itself keeps running.
         catch (Exception error) when (error is not OperationCanceledException)

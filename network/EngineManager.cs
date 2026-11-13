@@ -84,6 +84,15 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
 
     public Task StopAsync() => ExclusiveAsync(StopCoreAsync, CancellationToken.None);
 
+    private DnsForwarder? forwarder;
+
+    private async Task StopForwarderAsync()
+    {
+        if (forwarder is null) return;
+        await forwarder.DisposeAsync().ConfigureAwait(false);
+        forwarder = null;
+    }
+
     private string DnsBackup => DnsFix.BackupFile(Path.GetDirectoryName(Path.GetFullPath(storage))!);
 
     /// <summary>Puts public DNS on the direct adapter so Roblox images load; needs the engine (and its broker) started first.</summary>
@@ -139,11 +148,23 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
                 return;
             }
             string backup = DnsBackup;
-            await Task.Run(() =>
+            if (command == "dns-apply")
             {
-                if (command == "dns-apply") DnsFix.Apply(backup);
-                else DnsFix.Restore(backup);
-            }, token).ConfigureAwait(false);
+                // The forwarder answers over HTTPS; if port 53 is taken, plain public DNS is still better than nothing.
+                if (forwarder is null)
+                    try { forwarder = DnsForwarder.Start(); }
+                    catch (System.Net.Sockets.SocketException error) { log($"Локальный DNS не запущен: {error.Message}"); }
+                bool? local = forwarder is null ? null : forwarder.HasIPv6;
+                try { await Task.Run(() => DnsFix.Apply(backup, local), token).ConfigureAwait(false); }
+                catch
+                {
+                    await StopForwarderAsync().ConfigureAwait(false);
+                    throw;
+                }
+                return;
+            }
+            try { await Task.Run(() => DnsFix.Restore(backup), token).ConfigureAwait(false); }
+            finally { await StopForwarderAsync().ConfigureAwait(false); }
         }
         finally { gate.Release(); }
     }

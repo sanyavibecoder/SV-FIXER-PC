@@ -162,7 +162,7 @@ VirusTotal сводит это к метке `pua.windivert`: потенциал
 ```powershell
 git clone https://github.com/sanyakiller111/SV-FIXER-PC.git
 cd SV-FIXER-PC
-./installer/build-portable.ps1 -Version 1.8.4 -UpdateRepository sanyakiller111/SV-FIXER-PC
+./installer/build-portable.ps1 -Version 1.8.5 -UpdateRepository sanyakiller111/SV-FIXER-PC
 ```
 
 Готовый файл: `artifacts/portable/SV-FIXER-PC.exe`. Скрипт печатает его SHA-256. Без `-UpdateRepository` получится сборка без автообновления.
@@ -185,8 +185,8 @@ MSI-установщик (`./installer/build.ps1`, нужен ещё .NET 8 Runt
 1. Подними версию по умолчанию в `installer/build-portable.ps1` и `installer/build.ps1`.
 2. Закоммить и отправь тег:
    ```powershell
-   git tag v1.8.4
-   git push origin main v1.8.4
+   git tag v1.8.5
+   git push origin main v1.8.5
    ```
 3. Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) соберёт exe и создаст релиз с файлами `SV-FIXER-PC.exe`, `ronet111.exe` и их `.sha256`. Через несколько часов установленные копии увидят обновление сами.
 

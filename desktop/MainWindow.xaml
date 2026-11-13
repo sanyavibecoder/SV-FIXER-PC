@@ -256,10 +256,10 @@
       <Grid>
        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <StackPanel Margin="0,0,16,0">
-        <TextBlock Text="Картинки в Roblox" Style="{StaticResource Heading}"/>
-        <TextBlock Text="Пока обход работает, стоит публичный DNS Cloudflare, и в Roblox загружаются иконки игр и аватарки. Выключишь обход, верну твой DNS." Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+        <TextBlock Text="Защищённый DNS" Style="{StaticResource Heading}"/>
+        <TextBlock Text="Пока обход работает, адреса сайтов спрашиваются по HTTPS, мимо DNS провайдера: открывается YouTube, в Roblox грузятся иконки и аватарки. Выключишь обход, верну твой DNS." Style="{StaticResource Caption}" Margin="0,4,0,0"/>
        </StackPanel>
-       <CheckBox x:Name="RobloxDnsSwitch" Grid.Column="1" Click="ToggleRobloxDns" Style="{StaticResource Switch}" AutomationProperties.Name="Публичный DNS для картинок Roblox"/>
+       <CheckBox x:Name="RobloxDnsSwitch" Grid.Column="1" Click="ToggleRobloxDns" Style="{StaticResource Switch}" AutomationProperties.Name="Защищённый DNS"/>
       </Grid>
      </Border>
      <Border Style="{StaticResource Card}">

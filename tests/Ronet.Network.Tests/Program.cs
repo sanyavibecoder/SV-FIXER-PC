@@ -43,6 +43,7 @@ if (args is ["--check-catalog", var package])
 
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
 await CheckDohFallbackAsync(timeout.Token);
+await CheckDnsForwarderAsync(args.Contains("--live-dns"));
 await CheckProxyAsync(timeout.Token);
 await CheckRoutingAsync(timeout.Token);
 await CheckPortConflictAsync();
@@ -467,6 +468,71 @@ static void Check(bool condition, string message)
     if (!condition) throw new InvalidOperationException(message);
 }
 
+static async Task CheckDnsForwarderAsync(bool live)
+{
+    // Offline: every upstream refuses, so the client still gets an answer (SERVFAIL) with its own ID, over UDP and TCP.
+    DnsForwarder.Upstream[] dead = [new("dead.invalid", [IPAddress.Loopback])];
+    await using (var forwarder = DnsForwarder.Start(dead, 53531))
+    {
+        byte[] answer = await AskUdpAsync(53531, "tr.rbxcdn.com", 0x1234);
+        Check(answer[0] == 0x12 && answer[1] == 0x34 && (answer[2] & 0x80) != 0 && (answer[3] & 15) == 2,
+            "A forwarder without upstreams must answer SERVFAIL with the client's ID.");
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(IPAddress.Loopback, 53531);
+        var stream = tcp.GetStream();
+        byte[] query = Query("www.youtube.com", 0x4321);
+        await stream.WriteAsync((byte[])[(byte)(query.Length >> 8), (byte)query.Length, .. query]);
+        byte[] length = new byte[2];
+        await stream.ReadExactlyAsync(length);
+        byte[] reply = new byte[length[0] << 8 | length[1]];
+        await stream.ReadExactlyAsync(reply);
+        Check(reply[0] == 0x43 && reply[1] == 0x21, "The TCP answer must carry the client's ID.");
+    }
+    byte[] question = Query("tr.rbxcdn.com", 1);
+    byte[] aliasOnly = [.. question, 0xc0, 0x0c, 0, 5, 0, 1, 0, 0, 0, 60, 0, 2, 0xc0, 0x0c];
+    aliasOnly[2] = 0x81; aliasOnly[3] = 0x80; aliasOnly[7] = 1;
+    Check(DnsForwarder.Incomplete(question, aliasOnly), "A CNAME without an address must count as an incomplete answer.");
+    byte[] withAddress = [.. aliasOnly, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1];
+    withAddress[7] = 2;
+    Check(!DnsForwarder.Incomplete(question, withAddress), "A CNAME followed by an address is a full answer.");
+    if (!live) return;
+    for (int i = 0; i < DnsForwarder.Upstreams.Length; i++)
+    {
+        var upstream = DnsForwarder.Upstreams[i];
+        await using var single = DnsForwarder.Start([upstream], 53540 + i);
+        byte[] reply = await AskUdpAsync(53540 + i, "tr.rbxcdn.com", 9);
+        Console.WriteLine($"DoH {upstream.Host}: RCODE {reply[3] & 15}, records {reply[6] << 8 | reply[7]}");
+    }
+    // Live: the real DoH servers resolve the names providers break.
+    await using var real = DnsForwarder.Start(DnsForwarder.Upstreams, 53532);
+    foreach (string host in new[] { "tr.rbxcdn.com", "www.youtube.com", "discord.com" })
+    {
+        byte[] answer = await AskUdpAsync(53532, host, 7);
+        int count = answer[6] << 8 | answer[7];
+        Check((answer[3] & 15) == 0 && count > 0, $"DoH forwarder did not resolve {host}.");
+        Console.WriteLine($"DoH forwarder: {host} -> {count} records");
+    }
+
+    static async Task<byte[]> AskUdpAsync(int port, string host, ushort id)
+    {
+        using var udp = new UdpClient(AddressFamily.InterNetwork);
+        udp.Connect(IPAddress.Loopback, port);
+        await udp.SendAsync(Query(host, id));
+        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        return (await udp.ReceiveAsync(wait.Token)).Buffer;
+    }
+
+    static byte[] Query(string host, ushort id)
+    {
+        var bytes = new List<byte> { (byte)(id >> 8), (byte)id, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
+        foreach (string label in host.Split('.')) { bytes.Add((byte)label.Length); bytes.AddRange(Encoding.ASCII.GetBytes(label)); }
+        bytes.AddRange([0, 0, 1, 0, 1]);
+        return [.. bytes];
+    }
+}
+
+
+
 sealed class DnsHandler(bool valid) : HttpMessageHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -494,3 +560,4 @@ sealed class TestClock : TimeProvider
     public override long GetTimestamp() => Now.Ticks;
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 }
+
