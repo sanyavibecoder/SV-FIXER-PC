@@ -225,6 +225,39 @@ public sealed class DnsForwarder : IAsyncDisposable
         return alias;
     }
 
+    /// <summary>For the support report: asks every DoH server directly for the name and says what came back.</summary>
+    public static async Task<string[]> ProbeAsync(string host, CancellationToken token)
+    {
+        var query = new List<byte> { 0, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
+        foreach (string label in host.Split('.'))
+        {
+            query.Add((byte)label.Length);
+            query.AddRange(System.Text.Encoding.ASCII.GetBytes(label));
+        }
+        query.AddRange([0, 0, 1, 0, 1]);
+        byte[] wire = [.. query];
+        return await Task.WhenAll(Upstreams.Select(async upstream =>
+        {
+            var forwarder = new DnsForwarder([upstream]);
+            var clock = Stopwatch.StartNew();
+            using var registration = token.Register(forwarder.stop.Cancel);
+            try
+            {
+                byte[]? answer = await forwarder.AnswerAsync(wire).ConfigureAwait(false);
+                long ms = clock.ElapsedMilliseconds;
+                if (answer is null) return $"{upstream.Host}: нет ответа, {ms} мс";
+                int rcode = answer[3] & 15;
+                int records = BinaryPrimitives.ReadUInt16BigEndian(answer.AsSpan(6));
+                string verdict = rcode == 2 ? "недоступен (нет соединения по HTTPS)" :
+                    rcode != 0 ? $"ошибка DNS, код {rcode}" :
+                    Incomplete(wire, answer) ? "только псевдоним, без адреса" :
+                    records == 0 ? "пустой ответ" : $"работает, записей {records}";
+                return $"{upstream.Host}: {verdict}, {ms} мс";
+            }
+            finally { forwarder.Shutdown(); }
+        })).ConfigureAwait(false);
+    }
+
     private static ReadOnlySpan<byte> Question(byte[] query)
     {
         int offset = 12;

@@ -35,8 +35,8 @@ SV FIXER PC для Windows 10/11 x64 обходит блокировки YouTube
 Поднимите версию, закоммитьте и отправьте тег:
 
 ```powershell
-git tag v1.8.6
-git push origin main v1.8.6
+git tag v1.8.7
+git push origin main v1.8.7
 ```
 
 Workflow `.github/workflows/release.yml` соберёт `SV-FIXER-PC.exe` и опубликует его с `SV-FIXER-PC.exe.sha256`. Копия `ronet111.exe` (+ `.sha256`) публикуется для автообновления версий до 1.8.0, их апдейтер ищет файл со старым именем.
@@ -46,7 +46,7 @@ Workflow `.github/workflows/release.yml` соберёт `SV-FIXER-PC.exe` и о�
 Нужны Windows, .NET 10 SDK и Visual Studio Build Tools с инструментами C++ для x64:
 
 ```powershell
-./installer/build-portable.ps1 -Version 1.8.6 -UpdateRepository sanyakiller111/SV-FIXER-PC
+./installer/build-portable.ps1 -Version 1.8.7 -UpdateRepository sanyakiller111/SV-FIXER-PC
 ```
 
 Результат: `artifacts/portable/SV-FIXER-PC.exe`. Без `-UpdateRepository` автообновление в сборке выключено.

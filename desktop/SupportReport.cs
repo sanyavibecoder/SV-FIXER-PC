@@ -21,7 +21,7 @@ internal static partial class SupportReport
     internal static string Build(IEnumerable<(string Title, IEnumerable<string> Lines)> sections)
     {
         var body = new StringBuilder();
-        body.Append("SV FIXER PC · отчёт для поддержки (обычный текст)\n");
+        body.Append("SV FIXER PC, отчёт для поддержки\n");
         foreach (var (title, lines) in sections)
         {
             body.Append("\n== ").Append(Clean(title)).Append(" ==\n");
@@ -59,8 +59,20 @@ internal static partial class SupportReport
         string text = builder.ToString().Trim();
         text = Hide(text, Environment.UserName, "<пользователь>");
         text = Hide(text, Environment.MachineName, "<компьютер>");
-        text = Ipv4().Replace(text, "$1.x");
+        text = Ipv4().Replace(text, match => Shown(match.Value) ? match.Value : match.Groups[1].Value + ".x");
         return text.Length > MaxLine ? text[..MaxLine] + "…" : text;
+    }
+
+    // Локальные адреса и известные публичные DNS ничего не говорят о человеке, а для разбора нужны целиком.
+    private static readonly HashSet<string> PublicDns =
+        ["1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "77.88.8.8", "77.88.8.1"];
+
+    private static bool Shown(string address)
+    {
+        if (PublicDns.Contains(address)) return true;
+        var parts = address.Split('.').Select(part => int.TryParse(part, out int value) ? value : -1).ToArray();
+        return parts[0] is 127 or 10 || (parts[0] == 192 && parts[1] == 168) ||
+            (parts[0] == 172 && parts[1] is >= 16 and <= 31) || (parts[0] == 169 && parts[1] == 254);
     }
 
     private static string Hide(string text, string secret, string replacement) =>

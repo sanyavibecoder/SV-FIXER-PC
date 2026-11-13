@@ -539,44 +539,120 @@ public partial class MainWindow : Window
     }
 
     // Отчёт для поддержки: обычный текст, собранный приложением и очищенный в SupportReport.
-    private string BuildSupportReport()
+    // Сверху короткий итог с готовыми выводами, ниже факты, по которым их можно перепроверить.
+    private async Task<string> BuildSupportReportAsync()
     {
         var network = routing.Snapshot;
-        var engineInfo = new List<string>
+        bool running = engine.Current is not null;
+        bool dnsApplied = DnsFix.Pending(DnsFix.BackupFile(DataDirectory));
+        string[] hosts = ["www.youtube.com", "tr.rbxcdn.com", "discord.com"];
+
+        // Живые проверки DNS прямо сейчас: системный DNS (что видят браузер и Roblox) и каждый DoH-сервер напрямую.
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var system = hosts.Select(async host =>
+        {
+            var clock = Stopwatch.StartNew();
+            try
+            {
+                var addresses = await System.Net.Dns.GetHostAddressesAsync(host, budget.Token);
+                int v4 = addresses.Count(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
+                return (host, ok: v4 > 0, text: $"{host}: {(v4 > 0 ? $"есть адрес IPv4 ({v4})" : "нет адреса IPv4")}, {clock.ElapsedMilliseconds} мс");
+            }
+            catch (Exception error) when (error is System.Net.Sockets.SocketException or OperationCanceledException)
+            {
+                string why = error is OperationCanceledException ? "нет ответа за 6 с" : error.Message.TrimEnd('.');
+                return (host, ok: false, text: $"{host}: ошибка, {why}, {clock.ElapsedMilliseconds} мс");
+            }
+        }).ToArray();
+        var doh = DnsForwarder.ProbeAsync("tr.rbxcdn.com", budget.Token);
+        var systemDns = await Task.WhenAll(system);
+        string[] dohLines;
+        try { dohLines = await doh; }
+        catch (OperationCanceledException) { dohLines = ["нет ответа за 6 с"]; }
+
+        var summary = new List<string>();
+        if (!running) summary.Add("Обход выключен. Проверки ниже сделаны без обхода, сбои YouTube, Discord и DNS в этом случае ожидаемы. Сними отчёт при включённом обходе.");
+        if (network.Happ is not null) summary.Add("Включён Happ: трафик идёт через VPN, защищённый DNS не включается.");
+        if (running && profile.RobloxDns && !dnsApplied) summary.Add("Защищённый DNS включён в настройках, но не применён. Причина в журнале (строка «DNS ... не изменён»).");
+        if (!profile.RobloxDns) summary.Add("Защищённый DNS выключен в настройках: адреса сайтов отдаёт DNS провайдера.");
+        var broken = systemDns.Where(item => !item.ok).Select(item => item.host).ToArray();
+        if (broken.Length > 0)
+            summary.Add($"Системный DNS сейчас не даёт адрес: {string.Join(", ", broken)}." +
+                (running && dnsApplied ? " Защищённый DNS при этом применён, смотри раздел «DNS сейчас»." : ""));
+        if (dohLines.All(line => !line.Contains("работает", StringComparison.Ordinal)))
+            summary.Add("Ни один DoH-сервер не ответил: сеть блокирует DNS по HTTPS, защищённый DNS здесь не поможет.");
+        var failed = results.Where(result => !result.Passed && !result.Unmeasured).Select(result => Plain(result.Scenario)).ToArray();
+        summary.Add(failed.Length == 0 ? (!results.Any() ? "Проверки ещё не запускались." : "Все измеренные проверки прошли.")
+            : "Не прошли: " + string.Join("; ", failed) + ".");
+
+        var app = new List<string>
         {
             "Версия: " + Installation.CurrentVersion,
-            "Windows: " + System.Runtime.InteropServices.RuntimeInformation.OSDescription,
-            "Обход: " + (engine.Current is { } current ? "включён, стратегия " + current.Id.Split('~', 2)[0] : "выключен"),
-            "Движок: " + (engine.Current?.Version ?? "-"),
+            "Windows: " + RuntimeInformation.OSDescription,
+            "Время отчёта: " + DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.InvariantCulture),
+            "Запущено от администратора: " + (Environment.IsPrivilegedProcess ? "да" : "нет"),
+            "Установлено: " + (Installation.InstalledExe is { } installed ? "да, " + installed : "нет, запуск без установки"),
+            "Запущенный файл: " + (App.PortableLauncher ?? Environment.ProcessPath ?? "-"),
+            "Обход: " + (running ? "включён" : "выключен"),
+            "Стратегия: " + (engine.Current?.Id.Split('~', 2)[0] ?? "-") + ", режим " + ModeName(profile.Mode),
+            "Движок: " + (engine.Current?.Version ?? "-") + (engine.BoundInterfaceIndex is { } bound ? ", привязан к интерфейсу #" + bound : ""),
             "Сообщение: " + (engineMessage.Length > 0 ? engineMessage : "-"),
-            "Ошибка: " + (engineError ?? "-"),
-            "Автозапуск: " + (Installation.InstalledExe is null ? "не установлено" : "установлено")
+            "Ошибка: " + (engineError ?? "нет")
         };
-        var net = new List<string>
+        var net = new List<string>(network.ReportLines())
         {
-            "Прямой адаптер: " + (network.Direct is { } direct ? $"{direct.Name}, шлюзов {direct.Gateways.Length}" : "нет"),
-            "Happ: " + (network.Happ is null ? "нет" : "есть"),
-            "Прямой путь по умолчанию: " + (network.DirectPathProblem is { } problem ? "нет, " + problem : "да"),
-            "DNS: " + routing.DnsDescription,
-            "Защищённый DNS: " + (!profile.RobloxDns ? "выключен" :
-                DnsFix.Pending(DnsFix.BackupFile(DataDirectory)) ? "включён и применён" : "включён, но не применён")
+            "Защищённый DNS: " + (!profile.RobloxDns ? "выключен в настройках" :
+                dnsApplied ? "применён (адаптер смотрит на 127.0.0.1)" : running ? "включён, но не применён" : "включится вместе с обходом")
         };
+        var dns = new List<string> { "Системный DNS (так видят сайты браузер и Roblox):" };
+        dns.AddRange(systemDns.Select(item => "  " + item.text));
+        dns.Add("DoH-серверы напрямую, запрос tr.rbxcdn.com:");
+        dns.AddRange(dohLines.Select(line => "  " + line));
         var checks = results.Select(result =>
-            $"{result.Scenario} · {result.Route} · {result.Stage} · {result.Failure} · " +
-            (result.Passed ? "прошло" : result.Unmeasured ? "не измерено" : "сбой") + " · " + result.Reason);
-        var manual = manualResults.Select(pair => pair.Key + ": " + pair.Value);
+            $"{Plain(result.Scenario)}: " +
+            (result.Passed ? "прошло" : result.Unmeasured ? "не измерено" : $"СБОЙ на этапе {StageName(result.Stage)} ({ReasonName(result.Failure)})") +
+            (result.Elapsed > TimeSpan.Zero ? $", {result.Elapsed.TotalMilliseconds:0} мс" : "") +
+            $", проверено в {result.MeasuredAt.ToLocalTime():HH:mm:ss}" +
+            $". {Plain(result.Reason)}");
+        var manual = manualResults.Select(pair => Plain(pair.Key) + ": " + pair.Value);
         var journal = Events.Items.Cast<object>().Select(item => item.ToString() ?? "");
         return SupportReport.Build(
         [
-            ("Приложение", engineInfo), ("Сеть", net), ("Проверки", checks), ("Ручные отметки", manual), ("Журнал", journal)
+            ("Итог", summary), ("Приложение", app), ("Сеть", net), ("DNS сейчас", dns), ("Проверки", checks),
+            ("Ручные отметки", manual), ("Журнал", journal)
         ]);
+
+        static string Plain(string text) => text.Replace(" · ", ", ");
     }
 
-    private void CopyReport(object sender, RoutedEventArgs e)
+    private static string ModeName(BypassMode mode) => mode switch
+    {
+        BypassMode.Automatic => "автоматический",
+        BypassMode.Standard => "стандартный",
+        BypassMode.Compatibility => "совместимость",
+        BypassMode.Extended => "расширенный",
+        _ => "ручной"
+    };
+
+    private static string StageName(ProbeStage stage) => stage switch
+    {
+        ProbeStage.Adapter => "выбора адаптера",
+        ProbeStage.Dns => "DNS",
+        ProbeStage.Tcp => "TCP-соединения",
+        ProbeStage.Tls => "TLS",
+        ProbeStage.Http => "HTTP",
+        ProbeStage.Content => "проверки содержимого",
+        ProbeStage.Transfer => "загрузки",
+        ProbeStage.Proxy => "прокси",
+        ProbeStage.Quic => "QUIC",
+        _ => stage.ToString()
+    };
+
+    private async void CopyReport(object sender, RoutedEventArgs e)
     {
         try
         {
-            Clipboard.SetText(BuildSupportReport());
+            Clipboard.SetText(await BuildSupportReportAsync());
             Dialog.ShowMessage("Вставь его в сообщение разработчику.", "Отчёт скопирован", this);
         }
         catch (Exception error) when (error is COMException or ExternalException)
@@ -585,13 +661,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SaveReport(object sender, RoutedEventArgs e)
+    private async void SaveReport(object sender, RoutedEventArgs e)
     {
         var picker = new SaveFileDialog { FileName = "SV-FIXER-PC-report.txt", Filter = "Текст (*.txt)|*.txt" };
         if (picker.ShowDialog(this) != true) return;
         try
         {
-            File.WriteAllText(picker.FileName, BuildSupportReport(), new System.Text.UTF8Encoding(false));
+            string report = await BuildSupportReportAsync();
+            File.WriteAllText(picker.FileName, report, new System.Text.UTF8Encoding(false));
             Dialog.ShowMessage("Это обычный текстовый файл, личные данные скрыты.", "Отчёт сохранён", this);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -630,6 +707,7 @@ public partial class MainWindow : Window
                 await RemoveRuRoutesAsync();
                 await engine.StopAsync();
                 engineMessage = "Обход выключен.";
+                AddEvent("Обход выключен кнопкой.");
             });
             return;
         }
@@ -727,7 +805,12 @@ public partial class MainWindow : Window
     private async Task RestoreRobloxDnsAsync()
     {
         // A failed restore must never keep the bypass from stopping.
-        try { await engine.RestoreDnsFixAsync(); }
+        try
+        {
+            bool applied = DnsFix.Pending(DnsFix.BackupFile(DataDirectory));
+            await engine.RestoreDnsFixAsync();
+            if (applied) AddEvent("Защищённый DNS выключен, вернул DNS провайдера.");
+        }
         catch (Exception error)
         {
             AddEvent("Не получилось вернуть DNS. " + error.Message);
@@ -827,6 +910,7 @@ public partial class MainWindow : Window
         recovery.ScheduleAfterExit(strategy);
         engineMessage = $"Движок остановился с кодом {code}. " + (recovery.Strategy is null ?
             "Перезапуски закончились, включи обход ещё раз." : "Сейчас перезапущу.");
+        AddEvent(engineMessage);
         RefreshNetworkState(recheck: true);
         RenderState();
     });

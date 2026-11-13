@@ -26,6 +26,25 @@ public sealed record NetworkSnapshot(IReadOnlyList<Adapter> DirectAdapters, Adap
         (BestIPv4 != 0 || BestIPv6 != 0) &&
         (BestIPv4 == 0 || adapter.IPv4 == BestIPv4) && (BestIPv6 == 0 || adapter.IPv6 == BestIPv6);
 
+    /// <summary>Network facts for the support report, one per line.</summary>
+    public IEnumerable<string> ReportLines()
+    {
+        if (Direct is { } direct)
+        {
+            yield return $"Прямой адаптер: {direct.Name}";
+            yield return $"  IPv4: {(direct.IPv4 is { } v4 ? "есть, интерфейс #" + v4 : "нет")}; IPv6: {(direct.IPv6 is { } v6 ? "есть, интерфейс #" + v6 : "нет")}";
+            yield return $"  шлюзы: {(direct.Gateways.Length == 0 ? "нет" : string.Join(", ", direct.Gateways))}";
+            yield return $"  DNS-серверы адаптера: {(direct.DnsSignature.Length == 0 ? "нет" : direct.DnsSignature.Replace(",", ", "))}";
+        }
+        else yield return "Прямой адаптер: не найден";
+        if (DirectAdapters.Count > 1)
+            yield return "Другие адаптеры с интернетом: " + string.Join(", ", DirectAdapters.Where(item => item != Direct).Select(item => item.Name));
+        yield return "Happ: " + (Happ is null ? "выключен" : "включён");
+        yield return "Туннели и VPN: " + (Tunnels.Count == 0 ? "нет" : string.Join(", ", Tunnels));
+        yield return $"Лучший маршрут в интернет: IPv4 через интерфейс {(BestIPv4 == 0 ? "нет" : "#" + BestIPv4)}, IPv6 через интерфейс {(BestIPv6 == 0 ? "нет" : "#" + BestIPv6)}";
+        yield return "Прямой путь: " + (DirectPathProblem is { } problem ? "нет, " + problem : "да");
+    }
+
     /// <summary>Why there is no direct default path, for the support report; null when there is one.</summary>
     public string? DirectPathProblem =>
         HasDirectDefaultPath ? null :
@@ -50,6 +69,10 @@ public static class NetworkDiscovery
         }
         uint bestV4 = BestInterface(IPAddress.Parse("1.1.1.1"));
         uint bestV6 = BestInterface(IPAddress.Parse("2606:4700:4700::1111"));
+        // Teredo, ISATAP and 6to4 are Windows' own IPv6 helpers, on by default on many PCs, not a VPN. They must not
+        // take the direct path away; when one of them is the best IPv6 route, the adapter simply has no IPv6.
+        var transition = active.Where(item => IsTransition(item.Interface)).ToArray();
+        if (transition.Any(item => item.Adapter.IPv6 == bestV6)) bestV6 = 0;
         var direct = active.Where(item =>
                 (item.Interface.NetworkInterfaceType is NetworkInterfaceType.Wireless80211
                     or NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet
@@ -65,13 +88,18 @@ public static class NetworkDiscovery
         {
             BestIPv4 = bestV4,
             BestIPv6 = bestV6,
-            Tunnels = active.Where(item => item.Interface.NetworkInterfaceType is
+            Tunnels = active.Where(item => !IsTransition(item.Interface) && item.Interface.NetworkInterfaceType is
                     NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp ||
                     item.Interface.Description.Contains("Wintun", StringComparison.OrdinalIgnoreCase) ||
                     item.Interface.Description.Contains("WireGuard", StringComparison.OrdinalIgnoreCase))
                 .Select(item => $"{item.Interface.Name} ({item.Interface.Description})").Order().ToArray()
         };
     }
+
+    private static bool IsTransition(NetworkInterface adapter) =>
+        new[] { "Teredo", "ISATAP", "6to4" }.Any(name =>
+            adapter.Description.Contains(name, StringComparison.OrdinalIgnoreCase) ||
+            adapter.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
 
     private static Adapter ReadAdapter(NetworkInterface adapter)
     {
