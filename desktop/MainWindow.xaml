@@ -146,36 +146,38 @@
 
      <!-- Telegram goes through its own proxy, not through zapret; a compact pill under the status. -->
      <Border Background="{StaticResource Surface}" BorderBrush="#1C1C20" BorderThickness="1" CornerRadius="30" Padding="10,9,14,9"
-             HorizontalAlignment="Center" Margin="0,22,0,0">
-      <StackPanel Orientation="Horizontal">
+             Width="336" Margin="0,22,0,0">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <Grid Width="34" Height="34" VerticalAlignment="Center">
         <Ellipse Fill="#229ED9"/>
         <Path Fill="White" Margin="0,1,2,0" Width="17" Height="14" Stretch="Uniform" Data="M21.6,3.2 2.9,10.4c-1,0.4 -1,1.8 0.1,2.1l4.6,1.4 1.8,5.6c0.3,0.9 1.4,1.1 2,0.4l2.5,-2.6 4.6,3.4c0.8,0.6 1.9,0.1 2.1,-0.8L23.6,4.6C23.9,3.5 22.7,2.8 21.6,3.2ZM9.6,14.6 18.4,7.4 10.9,15.6 10.6,18.4Z"/>
        </Grid>
-       <StackPanel Margin="12,0,14,0" VerticalAlignment="Center" MaxWidth="210">
+       <StackPanel Grid.Column="1" Margin="12,0,12,0" VerticalAlignment="Center">
         <TextBlock Text="Telegram" FontFamily="{StaticResource BodyMedium}" FontSize="14"/>
         <TextBlock x:Name="TelegramState" Text="Прокси выключен" Style="{StaticResource Caption}" FontSize="11" LineHeight="15" Margin="0,1,0,0"
                    MaxHeight="45" TextTrimming="CharacterEllipsis"/>
        </StackPanel>
-       <Button x:Name="TelegramOpen" Click="OpenTelegram" Content="Открыть" Style="{StaticResource Small}" Margin="0,0,8,0" VerticalAlignment="Center" Visibility="Collapsed"/>
-       <CheckBox x:Name="TelegramSwitch" Click="ToggleTelegram" Style="{StaticResource Switch}" AutomationProperties.Name="Прокси для Telegram"/>
-      </StackPanel>
+       <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="TelegramOpen" Click="OpenTelegram" Content="Открыть" Style="{StaticResource Small}" Margin="0,0,8,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+        <CheckBox x:Name="TelegramSwitch" Click="ToggleTelegram" Style="{StaticResource Switch}" VerticalAlignment="Center" AutomationProperties.Name="Прокси для Telegram"/>
+       </StackPanel>
+      </Grid>
      </Border>
 
      <!-- Roblox: search any game and start it in the player. -->
      <Border Background="{StaticResource Surface}" BorderBrush="#1C1C20" BorderThickness="1" CornerRadius="30" Padding="10,9,14,9"
-             HorizontalAlignment="Center" Margin="0,12,0,0">
-      <StackPanel Orientation="Horizontal">
+             Width="336" Margin="0,12,0,0">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <Grid Width="34" Height="34" VerticalAlignment="Center">
         <Ellipse Fill="#2A2A30"/>
         <TextBlock Text="&#xE7FC;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#F2F2F3" HorizontalAlignment="Center" VerticalAlignment="Center"/>
        </Grid>
-       <StackPanel Margin="12,0,14,0" VerticalAlignment="Center" MinWidth="170">
+       <StackPanel Grid.Column="1" Margin="12,0,12,0" VerticalAlignment="Center">
         <TextBlock Text="Roblox" FontFamily="{StaticResource BodyMedium}" FontSize="14"/>
-        <TextBlock Text="Найти любую игру и запустить" Style="{StaticResource Caption}" FontSize="11" LineHeight="15" Margin="0,1,0,0"/>
+        <TextBlock Text="Найти любую игру и запустить" Style="{StaticResource Caption}" FontSize="11" LineHeight="15" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
        </StackPanel>
-       <Button Click="ShowPage" Tag="Games" Content="Выбрать" Style="{StaticResource Small}" VerticalAlignment="Center" AutomationProperties.Name="Найти игру Roblox"/>
-      </StackPanel>
+       <Button Grid.Column="2" Click="ShowPage" Tag="Games" Content="Выбрать" Style="{StaticResource Small}" VerticalAlignment="Center" AutomationProperties.Name="Найти игру Roblox"/>
+      </Grid>
      </Border>
     </StackPanel>
 

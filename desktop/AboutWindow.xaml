@@ -13,9 +13,6 @@
    <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <!-- Title bar -->
    <Grid>
-    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="{StaticResource Display}" FontWeight="Bold" FontSize="17" Margin="0,4,0,0">
-     <Run Text="R&#x2009;O" Foreground="{StaticResource Accent}"/><Run Text="&#x2009;N&#x2009;E&#x2009;T"/>
-    </TextBlock>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,10,0">
      <Button Click="CloseClick" Style="{StaticResource Close}" Content="&#xE8BB;" AutomationProperties.Name="Закрыть"/>
     </StackPanel>

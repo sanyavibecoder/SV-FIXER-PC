@@ -10,24 +10,17 @@
  </WindowChrome.WindowChrome>
  <Border Style="{StaticResource WindowFrame}">
   <Grid>
-   <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <!-- Title bar -->
+   <Grid.RowDefinitions><RowDefinition Height="Auto" MinHeight="52"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <!-- Заголовок окна = сам вопрос: без логотипа и карточки, чтобы главным был текст. -->
    <Grid>
-    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="{StaticResource Display}" FontWeight="Bold" FontSize="17" Margin="0,4,0,0">
-     <Run Text="R&#x2009;O" Foreground="{StaticResource Accent}"/><Run Text="&#x2009;N&#x2009;E&#x2009;T"/>
-    </TextBlock>
+    <TextBlock x:Name="TitleText" Style="{StaticResource Title}" VerticalAlignment="Center" Margin="28,18,56,10" TextWrapping="Wrap"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,10,0">
      <Button Click="NoClick" Style="{StaticResource Close}" Content="&#xE8BB;" AutomationProperties.Name="Закрыть"/>
     </StackPanel>
    </Grid>
 
-   <StackPanel Grid.Row="1" Margin="28,4,28,28">
-    <Border Style="{StaticResource Card}" Margin="0,0,0,20" Padding="22,18">
-     <StackPanel>
-      <TextBlock x:Name="TitleText" HorizontalAlignment="Center" TextAlignment="Center" Style="{StaticResource Heading}"/>
-      <TextBlock x:Name="MessageText" Margin="0,10,0,0" TextAlignment="Center" LineHeight="20" Foreground="{StaticResource TextSecondary}"/>
-     </StackPanel>
-    </Border>
+   <StackPanel Grid.Row="1" Margin="28,2,28,24">
+    <TextBlock x:Name="MessageText" TextWrapping="Wrap" FontSize="14" LineHeight="21" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,24"/>
     <Grid>
      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
      <Button x:Name="NoButton" Content="Нет" IsCancel="True" Click="NoClick"/>

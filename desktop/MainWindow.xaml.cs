@@ -575,11 +575,11 @@ public partial class MainWindow : Window
         try
         {
             Clipboard.SetText(BuildSupportReport());
-            Dialog.ShowMessage("Отчёт скопирован. Вставь его в сообщение разработчику.", owner: this);
+            Dialog.ShowMessage("Вставь его в сообщение разработчику.", "Отчёт скопирован", this);
         }
         catch (Exception error) when (error is COMException or ExternalException)
         {
-            Dialog.ShowMessage("Не получилось скопировать: " + error.Message + " Нажми «Сохранить» и отправь файл.", owner: this);
+            Dialog.ShowMessage(error.Message + " Нажми «Сохранить» и отправь файл.", "Не получилось скопировать", this);
         }
     }
 
@@ -590,11 +590,11 @@ public partial class MainWindow : Window
         try
         {
             File.WriteAllText(picker.FileName, BuildSupportReport(), new System.Text.UTF8Encoding(false));
-            Dialog.ShowMessage("Отчёт сохранён. Это обычный текстовый файл, личные данные скрыты.", owner: this);
+            Dialog.ShowMessage("Это обычный текстовый файл, личные данные скрыты.", "Отчёт сохранён", this);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            Dialog.ShowMessage("Отчёт не сохранён: " + error.Message, owner: this);
+            Dialog.ShowMessage(error.Message, "Отчёт не сохранён", this);
         }
     }
 
@@ -957,7 +957,7 @@ public partial class MainWindow : Window
         try { RobloxGames.Launch(placeId); }
         catch (Win32Exception error)
         {
-            Dialog.ShowMessage("Roblox Player не открылся: " + error.Message, owner: this);
+            Dialog.ShowMessage(error.Message, "Roblox Player не открылся", this);
         }
     }
 

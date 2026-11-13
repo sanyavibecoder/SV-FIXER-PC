@@ -58,7 +58,7 @@ public partial class App : Application
         {
             args.Handled = true;
             Trace.WriteLine(args.Exception);
-            Dialog.ShowMessage("Непредвиденная ошибка: " + args.Exception.Message);
+            Dialog.ShowMessage(args.Exception.Message, "Непредвиденная ошибка");
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) => Trace.WriteLine(args.ExceptionObject);
 
@@ -137,7 +137,7 @@ public partial class App : Application
                 try { Installation.Update(); }
                 catch (Exception ex)
                 {
-                    Dialog.ShowMessage("Не получилось обновить установленную копию: " + ex.Message);
+                    Dialog.ShowMessage(ex.Message, "Не получилось обновить");
                 }
                 // После обновления имя файла могло смениться (ronet111.exe -> SV-FIXER-PC.exe): запускаем свежий.
                 installed = Installation.InstalledExe ?? installed;
@@ -177,7 +177,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            Dialog.ShowMessage("Не получилось запустить установленную копию: " + ex.Message);
+            Dialog.ShowMessage(ex.Message, "Не получилось запустить");
         }
     }
 }

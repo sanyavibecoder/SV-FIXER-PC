@@ -69,7 +69,7 @@
    <!-- Title bar -->
    <Grid>
     <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="{StaticResource Display}" FontWeight="Bold" FontSize="17" Margin="0,4,0,0"
-     Text="R&#x2009;O&#x2009;N&#x2009;E&#x2009;T"/>
+     Text="S&#x2009;V&#x2009; F&#x2009;I&#x2009;X&#x2009;E&#x2009;R&#x2009; P&#x2009;C"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,10,0">
      <Button Click="MinimizeClick" Style="{StaticResource Icon}" Content="&#xE921;" AutomationProperties.Name="Свернуть"/>
      <Button Click="CloseClick" Style="{StaticResource Close}" Content="&#xE8BB;" AutomationProperties.Name="Закрыть"/>
@@ -77,9 +77,9 @@
    </Grid>
 
    <StackPanel Grid.Row="1" Margin="28,8,28,28">
-    <TextBlock HorizontalAlignment="Center" Style="{StaticResource Title}" Text="Установка SV FIXER PC"/>
+    <TextBlock HorizontalAlignment="Center" Style="{StaticResource Title}" Text="Установка"/>
     <TextBlock Margin="0,10,0,0" TextAlignment="Center" Style="{StaticResource Caption}" FontSize="13" LineHeight="20"
-     Text="Один клик, и SV FIXER PC готов к работе."/>
+     Text="Один клик, и всё готово к работе."/>
 
     <Grid Margin="0,22,0,0">
      <StackPanel x:Name="FormPanel">

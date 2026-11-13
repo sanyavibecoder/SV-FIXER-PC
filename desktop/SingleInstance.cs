@@ -76,7 +76,7 @@ internal static class SingleInstance
             }
             Thread.Sleep(250);
         }
-        Dialog.ShowMessage("SV FIXER PC не закрылся. Выйди из него через значок у часов и попробуй ещё раз.");
+        Dialog.ShowMessage("Выйди из него через значок у часов и попробуй ещё раз.", "SV FIXER PC не закрылся");
         return false;
     }
 
