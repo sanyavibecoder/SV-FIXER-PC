@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <sddl.h>
 #include <objbase.h>
+#include <shlobj.h>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -76,17 +77,27 @@ static fs::path localData() {
     return fs::path(local) / L"SV-FIXER-PC";
 }
 
-// The unelevated app is unpacked once per version into %LOCALAPPDATA%\SV-FIXER-PC\runtime\<hash>.
+// Program Files: only administrators can write there, so an elevated start can safely reuse what it finds.
+static fs::path protectedRuntime() {
+    PWSTR folder = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &folder))) throw std::runtime_error("program files");
+    fs::path path(folder);
+    CoTaskMemFree(folder);
+    return path / L"SV-FIXER-PC" / L"runtime";
+}
+
+// The app is unpacked once per version into %LOCALAPPDATA%\SV-FIXER-PC\runtime\<hash>, or, when started
+// as administrator, into %ProgramFiles%\SV-FIXER-PC\runtime\<hash>. Before 1.8.5 an elevated start unpacked
+// all of it into C:\Windows\Temp every time, which with Windows Defender took longer than the 25 s watchdog.
 // Unpacking ~400 files (200 MB) on every start took seconds and, with a file-scanning antivirus,
 // could stall so long that no window ever appeared. Later starts reuse the unpacked copy; files an
 // antivirus removed from it are unpacked again by the .NET host, and a damaged exe is rewritten here.
-static fs::path cachedApplication(fs::path& directory) {
+static fs::path cachedApplication(fs::path& directory, const fs::path& root) {
     auto [bytes, size] = payload();
     unsigned long long hash = 14695981039346656037ull; // FNV-1a
     for (DWORD i = 0; i < size; ++i) hash = (hash ^ bytes[i]) * 1099511628211ull;
     wchar_t name[17]{};
     swprintf_s(name, L"%016llx", hash);
-    fs::path root = localData() / L"runtime";
     directory = root / name;
     fs::create_directories(directory);
     auto executable = directory / L"SV-FIXER-PC-app.exe";
@@ -216,8 +227,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         bool elevated = elevation.TokenIsElevated != 0;
         Workspace temp;
         fs::path directory, executable;
-        if (!elevated) {
-            try { executable = cachedApplication(directory); }
+        // The broker gets its own throwaway copy: two processes must not share an elevated .NET extraction.
+        if (!broker) {
+            try { executable = cachedApplication(directory, elevated ? protectedRuntime() : localData() / L"runtime"); }
             catch (...) {
                 appendLog(L"кэш недоступен, распаковка во временную папку");
                 executable.clear();
@@ -232,7 +244,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         auto command = quote(executable.native()) + arguments;
         std::wstring environment;
         auto set = [&](std::wstring item) { environment += item; environment += L'\0'; };
-        if (elevated) {
+        if (broker) {
             wchar_t windows[MAX_PATH + 1]{};
             if (!GetSystemWindowsDirectoryW(windows, MAX_PATH)) throw std::runtime_error("Windows path");
             set(L"DOTNET_BUNDLE_EXTRACT_BASE_DIR=" + temp.path.native());
@@ -244,8 +256,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         } else {
             LPWCH parent = GetEnvironmentStringsW();
             if (!parent) throw std::runtime_error("process environment");
+            // .NET host and profiler variables could load foreign code into an elevated process; the rest of
+            // the user's environment stays (an elevated window started without it never showed up for some users).
             for (auto entry = parent; *entry; entry += wcslen(entry) + 1) {
-                if (_wcsnicmp(entry, L"DOTNET_BUNDLE_EXTRACT_BASE_DIR=", 31) &&
+                if (_wcsnicmp(entry, L"DOTNET_", 7) && _wcsnicmp(entry, L"COREHOST_", 9) &&
+                    _wcsnicmp(entry, L"COR_", 4) && _wcsnicmp(entry, L"CORECLR_", 8) &&
                     _wcsnicmp(entry, L"SVFIXER_PORTABLE_LAUNCHER=", 26)) set(entry);
             }
             FreeEnvironmentStringsW(parent);

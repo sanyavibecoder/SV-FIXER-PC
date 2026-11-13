@@ -339,6 +339,10 @@ internal static class Installation
         // Распакованная лаунчером программа (%LOCALAPPDATA%\SV-FIXER-PC\runtime) — не данные, удаляем всегда.
         var runtime = Path.Combine(Path.GetDirectoryName(App.CrashLog)!, "runtime");
         if (Directory.Exists(runtime)) commands.Add($"rmdir /s /q \"{runtime}\"");
+        // Копия для запуска от администратора; без прав администратора rmdir тихо не сработает.
+        var elevatedRuntime = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SV-FIXER-PC");
+        if (Directory.Exists(elevatedRuntime)) commands.Add($"rmdir /s /q \"{elevatedRuntime}\" 2>nul");
         if (commands.Count == 0) return;
 
         // Дважды, с паузой: временная распаковка может ещё держать файлы сразу после выхода.

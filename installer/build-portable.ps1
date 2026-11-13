@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string] $Version = '1.8.5',
+    [string] $Version = '1.8.6',
     [ValidatePattern('^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')]
     [string] $UpdateRepository = '',
     [string] $OutputDirectory
