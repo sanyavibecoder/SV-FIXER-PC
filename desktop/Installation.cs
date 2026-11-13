@@ -336,6 +336,9 @@ internal static class Installation
         // Указатель install.json лежит в %LOCALAPPDATA%\ronet111; без /s rmdir уберёт эту папку, только если она пуста.
         if (IsSafeToRemoveTree(App.LegacyDataDirectory))
             commands.Add($"rmdir \"{App.LegacyDataDirectory}\"");
+        // Распакованная лаунчером программа (%LOCALAPPDATA%\SV-FIXER-PC\runtime) — не данные, удаляем всегда.
+        var runtime = Path.Combine(Path.GetDirectoryName(App.CrashLog)!, "runtime");
+        if (Directory.Exists(runtime)) commands.Add($"rmdir /s /q \"{runtime}\"");
         if (commands.Count == 0) return;
 
         // Дважды, с паузой: временная распаковка может ещё держать файлы сразу после выхода.
