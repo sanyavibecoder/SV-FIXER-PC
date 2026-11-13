@@ -230,9 +230,30 @@ internal static class Installation
     public static void Update()
     {
         var directory = InstalledDirectory ?? throw new InvalidOperationException("Установка не найдена.");
+        bool hadShortcuts = File.Exists(LegacyStartMenuShortcut) || File.Exists(LegacyDesktopShortcut);
         var exe = Task.Run(() => CopyLauncherAsync(directory, null, null, default)).GetAwaiter().GetResult();
         RegisterUninstall(directory, exe);
         WriteState(directory);
+        MigrateLegacyName(directory, exe, hadShortcuts);
+    }
+
+    private static string LegacyStartMenuShortcut => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.Programs), "ronet111.lnk");
+    private static string LegacyDesktopShortcut => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ronet111.lnk");
+
+    /// <summary>Переносит старую установку на новое имя: ярлыки ronet111.lnk заменяются на SV FIXER PC.lnk, старый exe удаляется.</summary>
+    private static void MigrateLegacyName(string directory, string exe, bool recreateShortcuts)
+    {
+        try
+        {
+            if (File.Exists(LegacyStartMenuShortcut)) { CreateShortcut(StartMenuShortcut, exe); TryDelete(LegacyStartMenuShortcut); }
+            if (File.Exists(LegacyDesktopShortcut)) { CreateShortcut(DesktopShortcut, exe); TryDelete(LegacyDesktopShortcut); }
+            // Запущенный старый exe удалить нельзя: он останется лежать, но ярлыки уже ведут на новый файл.
+            string legacy = Path.Combine(directory, LegacyExeName);
+            if (!string.Equals(Path.GetFullPath(legacy), Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase)) TryDelete(legacy);
+        }
+        catch { }
     }
 
     /// <summary>Записывает новую версию в install.json и реестр (после самообновления). Без установки ничего не делает.</summary>

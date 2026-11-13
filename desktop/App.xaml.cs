@@ -97,6 +97,8 @@ public partial class App : Application
             if (have is null || Installation.CurrentVersion > have)
             {
                 try { Installation.Update(); } catch { }
+                // После обновления имя файла могло смениться (ronet111.exe -> SV-FIXER-PC.exe): запускаем свежий.
+                installed = Installation.InstalledExe ?? installed;
             }
             StartInstalled(installed, args);
             return false;
