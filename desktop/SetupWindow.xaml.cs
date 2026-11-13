@@ -67,7 +67,7 @@ public partial class SetupWindow : Window
 
     private void DefaultFolderClick(object sender, RoutedEventArgs e) => PathBox.Text = Installation.DefaultDirectory;
 
-    /// <summary>Выбранная папка, не называющаяся SV-FIXER-PC, превращается в &lt;папка&gt;\ronet111.</summary>
+    /// <summary>Выбранная папка, не называющаяся SV-FIXER-PC, превращается в &lt;папка&gt;\SV-FIXER-PC.</summary>
     private static string WithAppFolder(string picked)
     {
         var trimmed = Path.TrimEndingDirectorySeparator(picked.Trim().Trim('"'));

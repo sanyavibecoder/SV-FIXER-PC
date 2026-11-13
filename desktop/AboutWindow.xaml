@@ -23,7 +23,7 @@
 
    <StackPanel Grid.Row="1" Margin="28,4,28,28">
     <Image Width="88" Height="88" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"><Image.Source><BitmapImage UriSource="Assets/app.png" DecodePixelWidth="88"/></Image.Source></Image>
-    <TextBlock Margin="0,16,0,0" HorizontalAlignment="Center" Style="{StaticResource Title}" FontSize="22"><Run Foreground="{StaticResource Accent}" Text="ro"/><Run Text="net"/></TextBlock>
+    <TextBlock Margin="0,16,0,0" HorizontalAlignment="Center" Style="{StaticResource Title}" FontSize="22"><Run Foreground="{StaticResource Accent}" Text="SV"/><Run Text=" FIXER PC"/></TextBlock>
     <TextBlock x:Name="VersionText" Margin="0,6,0,0" HorizontalAlignment="Center" Style="{StaticResource Caption}"/>
     <Border Style="{StaticResource Card}" Margin="0,20,0,18" Padding="20,16">
      <StackPanel>

@@ -74,7 +74,7 @@
   <!-- Title bar -->
   <Grid>
    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="{StaticResource Display}" FontWeight="Bold" FontSize="17" Margin="0,4,0,0">
-    <Run Text="R&#x2009;O" Foreground="{StaticResource Accent}"/><Run Text="&#x2009;N&#x2009;E&#x2009;T"/>
+    <Run Text="S&#x2009;V" Foreground="{StaticResource Accent}"/><Run Text="&#x2009; F&#x2009;I&#x2009;X&#x2009;E&#x2009;R&#x2009; P&#x2009;C"/>
    </TextBlock>
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,10,0">
     <Button Click="MinimizeWindow" Style="{StaticResource Icon}" Content="&#xE921;" ToolTip="Свернуть" AutomationProperties.Name="Свернуть"/>

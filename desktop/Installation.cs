@@ -11,7 +11,7 @@ namespace ronet111;
 internal static class Installation
 {
     private const string ExeName = "SV-FIXER-PC.exe";
-    private const string LegacyExeName = "ronet111.exe";
+    internal const string LegacyExeName = "ronet111.exe";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ronet111";
 
     private sealed class State
@@ -230,11 +230,20 @@ internal static class Installation
     public static void Update()
     {
         var directory = InstalledDirectory ?? throw new InvalidOperationException("Установка не найдена.");
-        bool hadShortcuts = File.Exists(LegacyStartMenuShortcut) || File.Exists(LegacyDesktopShortcut);
-        var exe = Task.Run(() => CopyLauncherAsync(directory, null, null, default)).GetAwaiter().GetResult();
+        // Только что закрытая копия ещё может держать exe несколько секунд: пробуем повторно.
+        string exe;
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                exe = Task.Run(() => CopyLauncherAsync(directory, null, null, default)).GetAwaiter().GetResult();
+                break;
+            }
+            catch (IOException) when (attempt < 8) { Thread.Sleep(1000); }
+        }
         RegisterUninstall(directory, exe);
         WriteState(directory);
-        MigrateLegacyName(directory, exe, hadShortcuts);
+        MigrateLegacyName(directory, exe);
     }
 
     private static string LegacyStartMenuShortcut => Path.Combine(
@@ -243,7 +252,7 @@ internal static class Installation
         Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ronet111.lnk");
 
     /// <summary>Переносит старую установку на новое имя: ярлыки ronet111.lnk заменяются на SV FIXER PC.lnk, старый exe удаляется.</summary>
-    private static void MigrateLegacyName(string directory, string exe, bool recreateShortcuts)
+    private static void MigrateLegacyName(string directory, string exe)
     {
         try
         {
@@ -278,7 +287,15 @@ internal static class Installation
         try
         {
             var exe = InstalledExe;
-            if (exe is not null) TryDelete(exe + ".old");
+            if (exe is null) return;
+            TryDelete(exe + ".old");
+            // После переезда на SV-FIXER-PC.exe старый ronet111.exe мог остаться: при переносе он ещё был запущен.
+            if (Path.GetFileName(exe).Equals(ExeName, StringComparison.OrdinalIgnoreCase))
+            {
+                string legacy = Path.Combine(Path.GetDirectoryName(exe)!, LegacyExeName);
+                TryDelete(legacy);
+                TryDelete(legacy + ".old");
+            }
         }
         catch { }
     }

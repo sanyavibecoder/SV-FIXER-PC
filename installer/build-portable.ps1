@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string] $Version = '1.5.0',
+    [string] $Version = '1.8.1',
     [ValidatePattern('^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')]
     [string] $UpdateRepository = '',
     [string] $OutputDirectory
@@ -35,7 +35,35 @@ try {
 
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'portable.cpp') -Destination $staging
     Copy-Item -LiteralPath (Join-Path $projectRoot 'desktop/Assets/app.ico') -Destination (Join-Path $staging 'app.ico')
-    Set-Content -LiteralPath (Join-Path $staging 'payload.rc') -Value @('1 ICON "app.ico"', '101 RCDATA "payload\\ronet111.exe"') -Encoding ascii
+    # VERSIONINFO: имя и версия в свойствах файла, запросе UAC и диспетчере задач.
+    $commaVersion = ($Version -replace '\.', ',') + ',0'
+    Set-Content -LiteralPath (Join-Path $staging 'payload.rc') -Encoding ascii -Value @(
+        '1 ICON "app.ico"',
+        '101 RCDATA "payload\\ronet111.exe"',
+        '1 VERSIONINFO',
+        "FILEVERSION $commaVersion",
+        "PRODUCTVERSION $commaVersion",
+        'FILEOS 0x40004',
+        'FILETYPE 0x1',
+        'BEGIN',
+        '  BLOCK "StringFileInfo"',
+        '  BEGIN',
+        '    BLOCK "040904b0"',
+        '    BEGIN',
+        '      VALUE "CompanyName", "SV FIXER PC"',
+        '      VALUE "FileDescription", "SV FIXER PC"',
+        "      VALUE `"FileVersion`", `"$Version`"",
+        '      VALUE "InternalName", "SV-FIXER-PC"',
+        '      VALUE "OriginalFilename", "SV-FIXER-PC.exe"',
+        '      VALUE "ProductName", "SV FIXER PC"',
+        "      VALUE `"ProductVersion`", `"$Version`"",
+        '    END',
+        '  END',
+        '  BLOCK "VarFileInfo"',
+        '  BEGIN',
+        '    VALUE "Translation", 0x409, 1200',
+        '  END',
+        'END')
     @"
 @echo off
 cd /d "%~dp0"

@@ -7,6 +7,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets/app.ico</ApplicationIcon>
+    <!-- Имя в диспетчере задач, свойствах файла и запросе UAC. -->
+    <Product>SV FIXER PC</Product>
+    <AssemblyTitle>SV FIXER PC</AssemblyTitle>
+    <Company>SV FIXER PC</Company>
+    <Description>SV FIXER PC</Description>
+    <Copyright>SV FIXER PC</Copyright>
     <!-- Precompiled code starts without JIT work; a non-concurrent, conserving GC keeps a mostly idle tray app small. -->
     <PublishReadyToRun>true</PublishReadyToRun>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>

@@ -11,3 +11,11 @@
 /ronet-diagnostics.json
 *.user
 .vs/
+
+# Локальные файлы, не для публикации
+/ronet-variants.html
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+*.env
+.env*

@@ -54,10 +54,20 @@ public partial class App : Application
             return;
         }
 
+        DispatcherUnhandledException += (_, args) =>
+        {
+            args.Handled = true;
+            Trace.WriteLine(args.Exception);
+            Dialog.ShowMessage("Непредвиденная ошибка: " + args.Exception.Message);
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => Trace.WriteLine(args.ExceptionObject);
+
         if (e.Args.Contains("--uninstall"))
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            Installation.Uninstall();
+            if (!SingleInstance.IsRunning || (Dialog.Ask("SV FIXER PC сейчас запущен. Закрыть его и удалить?", "Удаление SV FIXER PC")
+                && SingleInstance.CloseRunning()))
+                Installation.Uninstall();
             Shutdown(0);
             return;
         }
@@ -77,9 +87,19 @@ public partial class App : Application
             Installation.CleanupOld();
         }
 
+        // Повторный запуск (ярлык, exe) не плодит второе окно и второй значок: показываем уже запущенную копию.
+        if (!SingleInstance.TryClaim())
+        {
+            SingleInstance.ShowRunning();
+            Shutdown(0);
+            return;
+        }
+
         ShutdownMode = ShutdownMode.OnMainWindowClose;
-        MainWindow = new MainWindow();
-        MainWindow.Show();
+        var window = new MainWindow();
+        MainWindow = window;
+        SingleInstance.Listen(() => Dispatcher.BeginInvoke(window.ShowFromOutside), () => Dispatcher.BeginInvoke(window.QuitFromOutside));
+        window.Show();
     }
 
     /// <summary>true — продолжить обычный запуск; false — приложение уже передало управление и должно выйти.</summary>
@@ -88,15 +108,37 @@ public partial class App : Application
         string? installed = Installation.InstalledExe;
         if (installed is not null)
         {
-            if (string.Equals(Path.GetFullPath(installed), Path.GetFullPath(launcher), StringComparison.OrdinalIgnoreCase))
+            bool self = string.Equals(Path.GetFullPath(installed), Path.GetFullPath(launcher), StringComparison.OrdinalIgnoreCase);
+            // Старый апдейтер заменил ronet111.exe на месте: переносим установку на новое имя и запускаем SV-FIXER-PC.exe.
+            bool legacyName = self && Path.GetFileName(launcher).Equals(Installation.LegacyExeName, StringComparison.OrdinalIgnoreCase);
+            if (self && !legacyName)
             {
                 Installation.CleanupOld();
                 return true;
             }
             var have = Installation.InstalledVersion;
-            if (have is null || Installation.CurrentVersion > have)
+            bool update = legacyName || have is null || Installation.CurrentVersion > have;
+            if (!update && SingleInstance.IsRunning)
             {
-                try { Installation.Update(); } catch { }
+                SingleInstance.ShowRunning();
+                return false;
+            }
+            if (update)
+            {
+                if (SingleInstance.IsRunning)
+                {
+                    if (!Dialog.Ask($"Запущена старая версия SV FIXER PC. Закрыть её и обновить до {Installation.CurrentVersion}?", "Обновление SV FIXER PC")
+                        || !SingleInstance.CloseRunning())
+                    {
+                        SingleInstance.ShowRunning();
+                        return false;
+                    }
+                }
+                try { Installation.Update(); }
+                catch (Exception ex)
+                {
+                    Dialog.ShowMessage("Не получилось обновить установленную копию: " + ex.Message);
+                }
                 // После обновления имя файла могло смениться (ronet111.exe -> SV-FIXER-PC.exe): запускаем свежий.
                 installed = Installation.InstalledExe ?? installed;
             }

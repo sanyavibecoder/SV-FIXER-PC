@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Globalization;
 using System.Diagnostics;
 using System.IO;
@@ -193,13 +193,23 @@ public partial class MainWindow : Window
             Quit();
         }
         catch (Exception error) when (error is HttpRequestException or IOException or UnauthorizedAccessException
-            or InvalidDataException or OperationCanceledException)
+            or InvalidDataException or OperationCanceledException or InvalidOperationException)
         {
             AddEvent("Обновление не установлено: " + error.Message);
             UpdateButton.Content = "Не вышло. Повторить";
             UpdateButton.IsEnabled = true;
         }
     }
+
+    /// <summary>Повторный запуск попросил показать окно.</summary>
+    internal void ShowFromOutside()
+    {
+        ShowFromTray();
+        BringToFront();
+    }
+
+    /// <summary>Новая версия или удаление попросили выйти: обход останавливается как при выходе из меню трея.</summary>
+    internal void QuitFromOutside() => Quit();
 
     private void ShowFromTray()
     {
@@ -514,7 +524,7 @@ public partial class MainWindow : Window
             }).ToArray(),
             Manual = new Dictionary<string, string>(manualResults)
         };
-        var picker = new SaveFileDialog { FileName = "ronet-diagnostics.json", Filter = "JSON (*.json)|*.json" };
+        var picker = new SaveFileDialog { FileName = "sv-fixer-pc-diagnostics.json", Filter = "JSON (*.json)|*.json" };
         if (picker.ShowDialog(this) != true) return;
         try
         {
