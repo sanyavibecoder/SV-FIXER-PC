@@ -358,7 +358,7 @@ static async Task CheckBrokerAsync(CancellationToken token)
 
     async Task CheckPeerAsync(int claimedParent, int expectedCode)
     {
-        string name = "ronet111-engine-" + Guid.NewGuid().ToString("N");
+        string name = "SV-FIXER-PC-engine-" + Guid.NewGuid().ToString("N");
         using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
         if (Path.GetFileNameWithoutExtension(info.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))

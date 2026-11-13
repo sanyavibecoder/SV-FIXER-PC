@@ -373,7 +373,7 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
     private static async Task<string> StageForLaunchAsync(string source, List<FileStream> files, CancellationToken token)
     {
         string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        string directory = Path.Combine(windows, "Temp", "ronet111-" + Guid.NewGuid().ToString("N"));
+        string directory = Path.Combine(windows, "Temp", "SV-FIXER-PC-" + Guid.NewGuid().ToString("N"));
         var security = new DirectorySecurity();
         var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
         var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
@@ -470,7 +470,7 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
 
     private Run LaunchExclusive(string directory, EngineStrategy strategy, int? iface, List<FileStream> files)
     {
-        using var mutex = new Mutex(false, @"Global\ronet111-winws-launch");
+        using var mutex = new Mutex(false, @"Global\SV-FIXER-PC-winws-launch");
         bool entered;
         try { entered = mutex.WaitOne(0); }
         catch (AbandonedMutexException) { entered = true; }

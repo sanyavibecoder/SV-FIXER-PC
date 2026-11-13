@@ -31,7 +31,7 @@ static fs::path createWorkspace(bool privileged) {
         throw std::runtime_error("temporary name");
     fs::path base(root);
     if (privileged) base /= L"Temp";
-    auto path = base / (L"ronet111-"s + name);
+    auto path = base / (L"SV-FIXER-PC-"s + name);
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
     if (privileged) {
@@ -96,7 +96,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         CloseHandle(token);
         if (!queried) throw std::runtime_error("process elevation");
         Workspace temp{createWorkspace(elevation.TokenIsElevated != 0)};
-        auto executable = temp.path / L"ronet111-app.exe";
+        auto executable = temp.path / L"SV-FIXER-PC-app.exe";
         extract(executable);
         auto command = quote(executable.native()) + arguments;
         std::wstring environment;
@@ -106,7 +106,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             if (!GetSystemWindowsDirectoryW(windows, MAX_PATH)) throw std::runtime_error("Windows path");
             set(L"DOTNET_BUNDLE_EXTRACT_BASE_DIR=" + temp.path.native());
             set(L"PATH="s + windows + L"\\System32");
-            set(L"RONET_PORTABLE_LAUNCHER="s + launcher);
+            set(L"SVFIXER_PORTABLE_LAUNCHER="s + launcher);
             set(L"SystemRoot="s + windows);
             set(L"TEMP=" + temp.path.native());
             set(L"TMP=" + temp.path.native());
@@ -115,11 +115,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             if (!parent) throw std::runtime_error("process environment");
             for (auto entry = parent; *entry; entry += wcslen(entry) + 1) {
                 if (_wcsnicmp(entry, L"DOTNET_BUNDLE_EXTRACT_BASE_DIR=", 31) &&
-                    _wcsnicmp(entry, L"RONET_PORTABLE_LAUNCHER=", 24)) set(entry);
+                    _wcsnicmp(entry, L"SVFIXER_PORTABLE_LAUNCHER=", 26)) set(entry);
             }
             FreeEnvironmentStringsW(parent);
             set(L"DOTNET_BUNDLE_EXTRACT_BASE_DIR=" + temp.path.native());
-            set(L"RONET_PORTABLE_LAUNCHER="s + launcher);
+            set(L"SVFIXER_PORTABLE_LAUNCHER="s + launcher);
         }
         environment += L'\0';
         STARTUPINFOW startup{sizeof(STARTUPINFOW)};

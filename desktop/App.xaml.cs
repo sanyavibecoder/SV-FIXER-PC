@@ -36,8 +36,54 @@ public partial class App : Application
     internal static string EngineStorage => Path.Combine(DataDirectory, "zapret");
     internal static string BundledEngine => Path.Combine(AppContext.BaseDirectory, "zapret");
     internal static string? PortableLauncher => Path.GetFileName(Environment.ProcessPath)
-        ?.Equals("ronet111-app.exe", StringComparison.OrdinalIgnoreCase) == true
-        ? Environment.GetEnvironmentVariable("RONET_PORTABLE_LAUNCHER") : null;
+        ?.Equals(EngineBroker.PortableAppName, StringComparison.OrdinalIgnoreCase) == true
+        ? Environment.GetEnvironmentVariable("SVFIXER_PORTABLE_LAUNCHER") : null;
+
+    /// <summary>Сюда пишется текст любой ошибки, из-за которой программа упала (не зависит от DataDirectory).</summary>
+    internal static string CrashLog { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SV-FIXER-PC", "crash.log");
+
+    private static bool brokerMode;
+
+    internal static void LogCrash(object? error, string where)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(CrashLog)!);
+            var info = new FileInfo(CrashLog);
+            if (info.Exists && info.Length > 512 * 1024) info.Delete();
+            File.AppendAllText(CrashLog,
+                $"==== {DateTime.Now:yyyy-MM-dd HH:mm:ss} {where} v{typeof(App).Assembly.GetName().Version} " +
+                $"{Environment.OSVersion.VersionString} broker={brokerMode}{Environment.NewLine}{error}{Environment.NewLine}");
+        }
+        catch { }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
+
+    public App()
+    {
+        // Последний рубеж: вместо системного окна «Исключение неизвестное программное исключение (0xe0434352)»
+        // сохраняем текст ошибки в crash.log и показываем понятное сообщение.
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            LogCrash(args.ExceptionObject, "unhandled");
+            if (!brokerMode)
+            {
+                string message = (args.ExceptionObject as Exception)?.Message ?? "Неизвестная ошибка";
+                MessageBoxW(IntPtr.Zero,
+                    $"SV FIXER PC столкнулся с ошибкой и будет закрыт:\n\n{message}\n\nПодробности сохранены в файл:\n{CrashLog}\n\nОтправь этот файл автору.",
+                    "SV FIXER PC", 0x10 /* MB_ICONERROR */);
+            }
+            Environment.Exit(1);
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            LogCrash(args.Exception, "unobserved task");
+            args.SetObserved();
+        };
+    }
     internal static string EngineLauncher => PortableLauncher ?? Path.Combine(AppContext.BaseDirectory, "ronet111.exe");
 
     protected override async void OnStartup(StartupEventArgs e)
@@ -48,19 +94,39 @@ public partial class App : Application
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         if (e.Args.FirstOrDefault() == EngineBroker.Mode)
         {
+            brokerMode = true;
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            int code = await EngineBroker.RunAsync(e.Args, EngineStorage, BundledEngine);
+            // Помощник WinDivert работает с правами администратора без окна: любая его ошибка — тихий выход
+            // с записью в crash.log, а не падение процесса (основное окно увидит, что помощник отключился).
+            DispatcherUnhandledException += (_, args) =>
+            {
+                args.Handled = true;
+                LogCrash(args.Exception, "broker dispatcher");
+                Shutdown(1);
+            };
+            int code;
+            try { code = await EngineBroker.RunAsync(e.Args, EngineStorage, BundledEngine); }
+            catch (Exception error)
+            {
+                LogCrash(error, "broker");
+                code = 1;
+            }
             Shutdown(code);
             return;
         }
 
+        bool showingError = false;
         DispatcherUnhandledException += (_, args) =>
         {
             args.Handled = true;
             Trace.WriteLine(args.Exception);
-            Dialog.ShowMessage(args.Exception.Message, "Непредвиденная ошибка");
+            LogCrash(args.Exception, "dispatcher");
+            if (showingError) return; // ошибка внутри окна ошибки не должна уронить программу
+            showingError = true;
+            try { Dialog.ShowMessage(args.Exception.Message, "Непредвиденная ошибка"); }
+            catch (Exception dialogError) { LogCrash(dialogError, "error dialog"); }
+            finally { showingError = false; }
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, args) => Trace.WriteLine(args.ExceptionObject);
 
         if (e.Args.Contains("--uninstall"))
         {

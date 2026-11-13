@@ -11,7 +11,9 @@ namespace Ronet.Network;
 public static class EngineBroker
 {
     public const string Mode = "--engine-broker";
-    private const string Prefix = "ronet111-engine-";
+    private const string Prefix = "SV-FIXER-PC-engine-";
+    /// <summary>Имя, под которым portable-лаунчер распаковывает и запускает приложение.</summary>
+    public const string PortableAppName = "SV-FIXER-PC-app.exe";
     internal sealed record Reply(string? Strategy, long? CpuTicks, int ExitCode, string? Error, int? InterfaceIndex = null);
 
     internal static async Task<Client> LaunchAsync(string executable, bool portableLauncher, CancellationToken token)
@@ -67,7 +69,7 @@ public static class EngineBroker
         {
             if (entry.Id == pid)
                 return entry.Parent == parent &&
-                    string.Equals(entry.Executable, "ronet111-app.exe", StringComparison.OrdinalIgnoreCase);
+                    string.Equals(entry.Executable, PortableAppName, StringComparison.OrdinalIgnoreCase);
         } while (Process32NextW(snapshot, ref entry));
         return false;
     }

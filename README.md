@@ -162,7 +162,7 @@ VirusTotal сводит это к метке `pua.windivert`: потенциал
 ```powershell
 git clone https://github.com/sanyakiller111/SV-FIXER-PC.git
 cd SV-FIXER-PC
-./installer/build-portable.ps1 -Version 1.8.2 -UpdateRepository sanyakiller111/SV-FIXER-PC
+./installer/build-portable.ps1 -Version 1.8.3 -UpdateRepository sanyakiller111/SV-FIXER-PC
 ```
 
 Готовый файл: `artifacts/portable/SV-FIXER-PC.exe`. Скрипт печатает его SHA-256. Без `-UpdateRepository` получится сборка без автообновления.
