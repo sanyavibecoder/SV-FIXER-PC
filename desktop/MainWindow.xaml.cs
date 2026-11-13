@@ -12,6 +12,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -863,12 +864,41 @@ public partial class MainWindow : Window
         if (e.Key == Key.Enter) SearchGames(sender, e);
     }
 
+    // Игры появляются по мере ввода: после паузы 400 мс берём лучшую подсказку Roblox ("mur" -> "murder mystery 2")
+    // и ищем по ней, поэтому популярная игра оказывается первой. Пауза бережёт лимит запросов Roblox.
+    private async void GameQueryChanged(object sender, TextChangedEventArgs e)
+    {
+        gameSearch?.Cancel();
+        var stop = gameSearch = new CancellationTokenSource();
+        string typed = GameQuery.Text.Trim();
+        if (typed.Length < 2) { GameSearchButton.IsEnabled = true; return; }
+        try
+        {
+            await Task.Delay(400, stop.Token);
+            string query = typed;
+            try
+            {
+                var suggestions = await RobloxGames.SuggestAsync(typed, stop.Token);
+                if (suggestions.FirstOrDefault(item => item.StartsWith(typed, StringComparison.OrdinalIgnoreCase)) is { } best)
+                    query = best;
+            }
+            catch (Exception error) when (error is HttpRequestException or JsonException) { }
+            await RunGameSearchAsync(query, stop);
+        }
+        catch (OperationCanceledException) { }
+    }
+
     private async void SearchGames(object sender, RoutedEventArgs e)
     {
         string query = GameQuery.Text.Trim();
         if (query.Length == 0) { GameStatus.Text = "Введи название игры."; return; }
         gameSearch?.Cancel();
         var stop = gameSearch = new CancellationTokenSource();
+        await RunGameSearchAsync(query, stop);
+    }
+
+    private async Task RunGameSearchAsync(string query, CancellationTokenSource stop)
+    {
         GameSearchButton.IsEnabled = false;
         GameStatus.Text = "Ищу…";
         try
@@ -877,6 +907,8 @@ public partial class MainWindow : Window
             if (stop.IsCancellationRequested) return;
             GameResults.ItemsSource = found;
             GameStatus.Text = found.Count == 0 ? "Ничего не нашлось. Попробуй другое название." : $"Найдено: {found.Count}";
+            _ = LoadIconsAsync(found, stop.Token);
+            _ = LoadPingsAsync(found, stop.Token);
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
         {
@@ -886,6 +918,37 @@ public partial class MainWindow : Window
             AddEvent("Поиск игр Roblox: " + error.Message);
         }
         finally { if (gameSearch == stop) GameSearchButton.IsEnabled = true; }
+    }
+
+    private static async Task LoadIconsAsync(IReadOnlyList<RobloxGame> games, CancellationToken token)
+    {
+        try
+        {
+            var icons = await RobloxGames.IconsAsync(games.Select(game => game.UniverseId), token).ConfigureAwait(true);
+            foreach (var game in games)
+            {
+                if (!icons.TryGetValue(game.UniverseId, out var uri)) continue;
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.UriSource = uri;
+                image.DecodePixelWidth = 96;
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.EndInit();
+                game.Icon = image;
+            }
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException) { }
+    }
+
+    // Пинг для первых трёх игр по очереди: Roblox быстро отвечает 429 на частые запросы списка серверов.
+    private static async Task LoadPingsAsync(IReadOnlyList<RobloxGame> games, CancellationToken token)
+    {
+        foreach (var game in games.Take(3))
+        {
+            try { game.Ping = await RobloxGames.TypicalPingAsync(game.PlaceId, token).ConfigureAwait(true); }
+            catch (OperationCanceledException) { return; } // начали новый поиск
+            catch (Exception error) when (error is HttpRequestException or JsonException) { return; }
+        }
     }
 
     private void PlayGame(object sender, RoutedEventArgs e)

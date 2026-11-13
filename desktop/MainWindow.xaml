@@ -209,20 +209,24 @@
     </DockPanel>
     <Grid Grid.Row="1" Margin="28,0,28,12" MaxWidth="520">
      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-     <TextBox x:Name="GameQuery" MaxLength="60" KeyDown="GameQueryKeyDown" AutomationProperties.Name="Название игры" VerticalContentAlignment="Center"/>
+     <TextBox x:Name="GameQuery" MaxLength="60" KeyDown="GameQueryKeyDown" TextChanged="GameQueryChanged" AutomationProperties.Name="Название игры" VerticalContentAlignment="Center"/>
      <Button x:Name="GameSearchButton" Grid.Column="1" Click="SearchGames" Content="Найти" Style="{StaticResource Primary}" Padding="18,8" Margin="8,0,0,0"/>
     </Grid>
     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="520" Margin="28,0,28,18">
-     <TextBlock x:Name="GameStatus" Text="Введи название игры, например Murder Mystery 2, и нажми «Найти»." Style="{StaticResource Caption}" Margin="0,0,0,8" TextWrapping="Wrap"/>
+     <TextBlock x:Name="GameStatus" Text="Начни вводить название, например murder. Игры появятся сами." Style="{StaticResource Caption}" Margin="0,0,0,8" TextWrapping="Wrap"/>
      <ItemsControl x:Name="GameResults"><ItemsControl.ItemTemplate><DataTemplate>
       <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,8">
        <Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <StackPanel Margin="0,0,12,0">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Border Width="48" Height="48" CornerRadius="10" Background="#1E1E22" Margin="0,0,12,0" VerticalAlignment="Center">
+         <Border.Clip><RectangleGeometry Rect="0,0,48,48" RadiusX="10" RadiusY="10"/></Border.Clip>
+         <Image Source="{Binding Icon}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+        </Border>
+        <StackPanel Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center">
          <TextBlock Text="{Binding Name}" Style="{StaticResource Heading}" TextTrimming="CharacterEllipsis"/>
-         <TextBlock Text="{Binding Players}" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+         <TextBlock Text="{Binding Details}" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
         </StackPanel>
-        <Button Grid.Column="1" Click="PlayGame" Tag="{Binding PlaceId}" Content="Играть" Style="{StaticResource Primary}" Padding="16,7" VerticalAlignment="Center"/>
+        <Button Grid.Column="2" Click="PlayGame" Tag="{Binding PlaceId}" Content="Играть" Style="{StaticResource Primary}" Padding="16,7" VerticalAlignment="Center"/>
        </Grid>
       </Border>
      </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
