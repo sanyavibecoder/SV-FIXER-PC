@@ -1,25 +1,25 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="ronet111" Manufacturer="ronet111" Version="$(var.ProductVersion)"
+  <Package Name="SV FIXER PC" Manufacturer="SV FIXER PC" Version="$(var.ProductVersion)"
            UpgradeCode="2781D94C-446F-4A38-A5AD-37D22520F5EE" Scope="perMachine">
     <MajorUpgrade Schedule="afterInstallInitialize"
-                  DowngradeErrorMessage="A newer version of ronet111 is already installed." />
+                  DowngradeErrorMessage="A newer version of SV FIXER PC is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Property Id="ARPNOMODIFY" Value="1" />
     <Icon Id="RonetIcon.ico" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="RonetIcon.ico" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="RonetInstallDir" Name="ronet111">
+      <Directory Id="RonetInstallDir" Name="SV FIXER PC">
         <Component Id="RonetExecutable" Guid="4C8785C0-1541-4AA2-8B75-07BD158B57B1">
           <File Id="RonetExe" Source="!(bindpath.payload)\ronet111.exe" KeyPath="yes">
-            <Shortcut Id="RonetStartMenu" Directory="ProgramMenuFolder" Name="ronet111"
+            <Shortcut Id="RonetStartMenu" Directory="ProgramMenuFolder" Name="SV FIXER PC"
                       Advertise="yes" WorkingDirectory="RonetInstallDir" Icon="RonetIcon.ico" />
           </File>
         </Component>
       </Directory>
     </StandardDirectory>
 
-    <Feature Id="RonetApplication" Title="ronet111" Level="1">
+    <Feature Id="RonetApplication" Title="SV FIXER PC" Level="1">
       <ComponentRef Id="RonetExecutable" />
       <Files Directory="RonetInstallDir" Include="!(bindpath.payload)\**">
         <Exclude Files="!(bindpath.payload)\ronet111.exe" />

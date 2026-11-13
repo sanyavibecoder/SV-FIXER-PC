@@ -23,7 +23,7 @@ public sealed record NetworkProfile(string? AdapterId = null, bool HappFallback 
     Dictionary<string, string>? Strategies = null, bool PreferHappForYouTube = true,
     Dictionary<string, StrategyValidation>? Validations = null,
     BypassMode Mode = BypassMode.Standard, BypassTargets Targets = BypassProfiles.Default,
-    string? ManualFamily = null, string[]? DomainExceptions = null, bool RobloxDns = true)
+    string? ManualFamily = null, string[]? DomainExceptions = null, bool RobloxDns = true, bool RuDirect = true)
 {
     public NetworkProfile ForSystemBypass() => this with
     {

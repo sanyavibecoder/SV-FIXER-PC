@@ -72,7 +72,7 @@ internal sealed class TrayIcon(string tip, Action open, Action exit) : IDisposab
         if (sink is not null) return;
         // A plain hidden top-level window (not message-only): it receives the TaskbarCreated broadcast
         // and can be made foreground, which TrackPopupMenu needs in order to close on an outside click.
-        sink = new HwndSource(new HwndSourceParameters("ronet111 tray") { WindowStyle = 0, Width = 0, Height = 0 });
+        sink = new HwndSource(new HwndSourceParameters("SV FIXER PC tray") { WindowStyle = 0, Width = 0, Height = 0 });
         sink.AddHook(WndProc);
         taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
         var small = new IntPtr[1];
@@ -124,7 +124,7 @@ internal sealed class TrayIcon(string tip, Action open, Action exit) : IDisposab
         if (menu == IntPtr.Zero) return;
         try
         {
-            AppendMenuW(menu, 0, 1, "Открыть ronet111");
+            AppendMenuW(menu, 0, 1, "Открыть SV FIXER PC");
             AppendMenuW(menu, 0, 2, "Выход");
             GetCursorPos(out var point);
             SetForegroundWindow(owner);

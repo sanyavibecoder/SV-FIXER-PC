@@ -44,6 +44,9 @@ public partial class MainWindow : Window
     private bool initialized;
     private bool closing;
     private bool canClose;
+    // Крестик прячет окно в трей; по-настоящему закрывается только через Quit() (меню трея, обновление, выход из Windows).
+    private bool quitting;
+    private bool trayHintShown;
     private bool probeRequested;
     private ProbeResult[] results = [];
     private readonly Dictionary<string, string> manualResults = [];
@@ -73,7 +76,7 @@ public partial class MainWindow : Window
             // Check and Journal live inside Settings, so Escape steps back one level.
             SelectPage(ServicesPage.Visibility == Visibility.Visible ? HomePage : ServicesPage);
         };
-        tray = new TrayIcon("ronet111", () => Dispatcher.BeginInvoke(ShowFromTray), () => Dispatcher.BeginInvoke(Close));
+        tray = new TrayIcon("SV FIXER PC", () => Dispatcher.BeginInvoke(ShowFromTray), () => Dispatcher.BeginInvoke(Quit));
         // A process started from another one can get a minimized first show; it must not vanish into the tray.
         Loaded += (_, _) => Dispatcher.BeginInvoke(() =>
         {
@@ -100,10 +103,11 @@ public partial class MainWindow : Window
                 WindowState = WindowState.Normal;
                 return;
             }
-            if (WindowState != WindowState.Minimized || closing) return;
-            tray.Show();
-            Hide();
+            // Окно вернули с панели задач: значок в трее, показанный ради уведомления, больше не нужен.
+            if (WindowState != WindowState.Minimized && IsVisible) tray.Hide();
         };
+        // Выход из Windows закрывает приложение по-настоящему, а не прячет его в трей.
+        Application.Current.SessionEnding += (_, _) => quitting = true;
         engine = new(App.EngineStorage, App.BundledEngine, QueueEvent, App.EngineLauncher, App.PortableLauncher is not null);
         engine.Exited += OnEngineExit;
         try { profile = profiles.Load().ForSystemBypass(); }
@@ -115,6 +119,7 @@ public partial class MainWindow : Window
         routing = new(profile);
         DomainExceptions.Text = string.Join(Environment.NewLine, profile.DomainExceptions ?? []);
         RobloxDnsSwitch.IsChecked = profile.RobloxDns;
+        RuDirectSwitch.IsChecked = profile.RuDirect;
         // Only a power cut or a killed helper leaves public DNS behind; it is put back on the next stop of the bypass.
         if (DnsFix.Pending(DnsFix.BackupFile(DataDirectory)))
             AddEvent("С прошлого раза остался публичный DNS. Включи и выключи обход, и я верну твой DNS.");
@@ -163,7 +168,12 @@ public partial class MainWindow : Window
         UpdateButton.ToolTip = "Нажми, чтобы скачать и установить";
         UpdateButton.Visibility = Visibility.Visible;
         AddEvent($"Доступна версия {update.Version}.");
-        if (!IsVisible) tray.ShowBalloon("ronet111", $"Доступна версия {update.Version}. Открой приложение, чтобы обновить.");
+        // Окно спрятано в трей или свёрнуто на панель задач: показываем значок в трее и уведомление.
+        if (!IsVisible || WindowState == WindowState.Minimized)
+        {
+            tray.Show();
+            tray.ShowBalloon("SV FIXER PC", $"Доступна версия {update.Version}. Открой приложение, чтобы обновить.");
+        }
     }
 
     private async void InstallUpdate(object sender, RoutedEventArgs e)
@@ -180,7 +190,7 @@ public partial class MainWindow : Window
             Installation.RecordVersion(update.Version);
             AddEvent($"Обновление {update.Version} установлено, перезапускаю.");
             restartWith = launcher;
-            Close();
+            Quit();
         }
         catch (Exception error) when (error is HttpRequestException or IOException or UnauthorizedAccessException
             or InvalidDataException or OperationCanceledException)
@@ -215,7 +225,7 @@ public partial class MainWindow : Window
         Detail.Text = Plain(engineError ?? (busy ? "Подбираю настройки под твою сеть." : running ? (measured ?
             (failed ? failDetail + " " : "") + CheckSummary.Text :
             "Всё работает в фоне. Если что-то перестанет открываться, я подберу другие настройки.") : "Нажми на маскота, чтобы включить."));
-        tray.SetTip(running && !busy && measured && failed ? failTitle : "ronet111");
+        tray.SetTip(running && !busy && measured && failed ? failTitle : "SV FIXER PC");
         ApplyLook(busy || recovery.Strategy is not null ? Look.Busy : running ? (failed ? Look.Warning : Look.On) :
             engineError is not null ? Look.Error : Look.Off);
         ShowServices(running && !busy && recovery.Strategy is null);
@@ -517,6 +527,66 @@ public partial class MainWindow : Window
         }
     }
 
+    // Отчёт для поддержки: обычный текст, собранный приложением и очищенный в SupportReport.
+    private string BuildSupportReport()
+    {
+        var network = routing.Snapshot;
+        var engineInfo = new List<string>
+        {
+            "Версия: " + Installation.CurrentVersion,
+            "Windows: " + System.Runtime.InteropServices.RuntimeInformation.OSDescription,
+            "Обход: " + (engine.Current is { } current ? "включён, стратегия " + current.Id.Split('~', 2)[0] : "выключен"),
+            "Движок: " + (engine.Current?.Version ?? "-"),
+            "Сообщение: " + (engineMessage.Length > 0 ? engineMessage : "-"),
+            "Ошибка: " + (engineError ?? "-"),
+            "Автозапуск: " + (Installation.InstalledExe is null ? "не установлено" : "установлено")
+        };
+        var net = new List<string>
+        {
+            "Прямой адаптер: " + (network.Direct is { } direct ? $"{direct.Name}, шлюзов {direct.Gateways.Length}" : "нет"),
+            "Happ: " + (network.Happ is null ? "нет" : "есть"),
+            "Прямой путь по умолчанию: " + (network.HasDirectDefaultPath ? "да" : "нет"),
+            "DNS: " + routing.DnsDescription
+        };
+        var checks = results.Select(result =>
+            $"{result.Scenario} · {result.Route} · {result.Stage} · {result.Failure} · " +
+            (result.Passed ? "прошло" : result.Unmeasured ? "не измерено" : "сбой") + " · " + result.Reason);
+        var manual = manualResults.Select(pair => pair.Key + ": " + pair.Value);
+        var journal = Events.Items.Cast<object>().Select(item => item.ToString() ?? "");
+        return SupportReport.Build(
+        [
+            ("Приложение", engineInfo), ("Сеть", net), ("Проверки", checks), ("Ручные отметки", manual), ("Журнал", journal)
+        ]);
+    }
+
+    private void CopyReport(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Clipboard.SetText(BuildSupportReport());
+            Dialog.ShowMessage("Отчёт скопирован. Вставь его в сообщение разработчику.", owner: this);
+        }
+        catch (Exception error) when (error is COMException or ExternalException)
+        {
+            Dialog.ShowMessage("Не получилось скопировать: " + error.Message + " Нажми «Сохранить» и отправь файл.", owner: this);
+        }
+    }
+
+    private void SaveReport(object sender, RoutedEventArgs e)
+    {
+        var picker = new SaveFileDialog { FileName = "SV-FIXER-PC-report.txt", Filter = "Текст (*.txt)|*.txt" };
+        if (picker.ShowDialog(this) != true) return;
+        try
+        {
+            File.WriteAllText(picker.FileName, BuildSupportReport(), new System.Text.UTF8Encoding(false));
+            Dialog.ShowMessage("Отчёт сохранён. Это обычный текстовый файл, личные данные скрыты.", owner: this);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Dialog.ShowMessage("Отчёт не сохранён: " + error.Message, owner: this);
+        }
+    }
+
     private void ShowManualResult(object sender, SelectionChangedEventArgs e) => ShowManualResult();
 
     private void ShowManualResult()
@@ -544,6 +614,7 @@ public partial class MainWindow : Window
             await RunEngineWorkAsync(async _ =>
             {
                 await RestoreRobloxDnsAsync();
+                await RemoveRuRoutesAsync();
                 await engine.StopAsync();
                 engineMessage = "Обход выключен.";
             });
@@ -577,6 +648,52 @@ public partial class MainWindow : Window
         recovery.Started();
         engineMessage = "Движок запущен.";
         if (profile.RobloxDns && routing.Snapshot.HasDirectDefaultPath) await ApplyRobloxDnsAsync(token);
+        if (profile.RuDirect && routing.Snapshot.Happ is not null) await ApplyRuRoutesAsync(token);
+    }
+
+    // Банки и МТС не пускают заграничные адреса: пока Happ включён, российские сети идут мимо туннеля.
+    private async Task ApplyRuRoutesAsync(CancellationToken token)
+    {
+        try
+        {
+            if (!await RuRoutes.EnsureListAsync(DataDirectory, token))
+            {
+                AddEvent("Список сетей России не скачался, маршруты не добавлены.");
+                return;
+            }
+            await engine.ApplyRuRoutesAsync(token);
+            AddEvent("Российские сайты идут напрямую, мимо VPN. При выключении обхода маршруты уберу.");
+        }
+        // Маршруты нужны только как бонус: что бы ни случилось, сам обход продолжает работать.
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            AddEvent("Российские сайты напрямую: не включено. " + error.Message);
+        }
+    }
+
+    private async Task RemoveRuRoutesAsync()
+    {
+        try { await engine.RemoveRuRoutesAsync(); }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Trace.WriteLine($"Маршруты России не убраны: {error.Message}");
+        }
+    }
+
+    private async void ToggleRuDirect(object sender, RoutedEventArgs e)
+    {
+        bool enabled = RuDirectSwitch.IsChecked == true;
+        profile = profile with { RuDirect = enabled };
+        try { profiles.Save(profile); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AddEvent("Настройка не сохранена: " + error.Message); }
+        if (engine.Current is null) return;
+        RuDirectSwitch.IsEnabled = false;
+        try
+        {
+            if (enabled && routing.Snapshot.Happ is not null) await ApplyRuRoutesAsync(CancellationToken.None);
+            else await RemoveRuRoutesAsync();
+        }
+        finally { RuDirectSwitch.IsEnabled = true; }
     }
 
     // Roblox images come from rbxcdn.com, which the provider's DNS often breaks; public DNS fixes them while the bypass runs.
@@ -725,13 +842,56 @@ public partial class MainWindow : Window
         "Services" => ServicesPage,
         "Diagnostics" => DiagnosticsPage,
         "Journal" => JournalPage,
+        "Games" => GamesPage,
         _ => HomePage
     });
+
+    private CancellationTokenSource? gameSearch;
+
+    private void GameQueryKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) SearchGames(sender, e);
+    }
+
+    private async void SearchGames(object sender, RoutedEventArgs e)
+    {
+        string query = GameQuery.Text.Trim();
+        if (query.Length == 0) { GameStatus.Text = "Введи название игры."; return; }
+        gameSearch?.Cancel();
+        var stop = gameSearch = new CancellationTokenSource();
+        GameSearchButton.IsEnabled = false;
+        GameStatus.Text = "Ищу…";
+        try
+        {
+            var found = await RobloxGames.SearchAsync(query, stop.Token);
+            if (stop.IsCancellationRequested) return;
+            GameResults.ItemsSource = found;
+            GameStatus.Text = found.Count == 0 ? "Ничего не нашлось. Попробуй другое название." : $"Найдено: {found.Count}";
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            if (stop.IsCancellationRequested) return;
+            GameResults.ItemsSource = null;
+            GameStatus.Text = "Поиск не сработал. Включи обход и проверь интернет.";
+            AddEvent("Поиск игр Roblox: " + error.Message);
+        }
+        finally { if (gameSearch == stop) GameSearchButton.IsEnabled = true; }
+    }
+
+    private void PlayGame(object sender, RoutedEventArgs e)
+    {
+        if (((Button)sender).Tag is not long placeId) return;
+        try { RobloxGames.Launch(placeId); }
+        catch (Win32Exception error)
+        {
+            Dialog.ShowMessage("Roblox Player не открылся: " + error.Message, owner: this);
+        }
+    }
 
     private void SelectPage(FrameworkElement page)
     {
         HomePage.Visibility = page == HomePage ? Visibility.Visible : Visibility.Hidden;
-        foreach (var section in new FrameworkElement[] { ServicesPage, DiagnosticsPage, JournalPage })
+        foreach (var section in new FrameworkElement[] { ServicesPage, DiagnosticsPage, JournalPage, GamesPage })
             section.Visibility = section == page ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -920,6 +1080,12 @@ public partial class MainWindow : Window
     private void MinimizeWindow(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void CloseWindow(object sender, RoutedEventArgs e) => Close();
 
+    private void Quit()
+    {
+        quitting = true;
+        Close();
+    }
+
     // WindowStyle=None loses the Windows 11 rounded corners; ask DWM for them back.
     private void RoundCorners()
     {
@@ -935,6 +1101,17 @@ public partial class MainWindow : Window
         base.OnClosing(e);
         if (canClose || e.Cancel) return;
         e.Cancel = true;
+        if (!quitting)
+        {
+            tray.Show();
+            Hide();
+            if (!trayHintShown)
+            {
+                trayHintShown = true;
+                tray.ShowBalloon("SV FIXER PC", "Работает в фоне. Открыть или выйти можно в меню значка у часов.");
+            }
+            return;
+        }
         if (closing) return;
         closing = true;
         networkTimer.Stop();
@@ -946,12 +1123,13 @@ public partial class MainWindow : Window
         try
         {
             if (engineWork is not null) await engineWork;
+            await RemoveRuRoutesAsync();
             await engine.DisposeAsync();
             if (telegram is not null) await telegram.DisposeAsync();
         }
         catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException)
         {
-            Trace.WriteLine($"Ошибка завершения ronet111: {error.Message}");
+            Trace.WriteLine($"Ошибка завершения SV FIXER PC: {error.Message}");
         }
         finally
         {

@@ -1,4 +1,4 @@
-ronet111 включает в себя сторонние компоненты. Их лицензии требуют сохранять этот текст рядом с ними.
+SV FIXER PC включает в себя сторонние компоненты. Их лицензии требуют сохранять этот текст рядом с ними.
 
 zapret (winws.exe, cygwin1.dll, tls_clienthello_www_google_com.bin, quic_initial_www_google_com.bin, tls_clienthello_4pda_to.bin, ACTIVE_DISCORD_UDP.bin, stun.bin, tls_clienthello_www_sferum_ru.bin)
 https://github.com/bol-van/zapret

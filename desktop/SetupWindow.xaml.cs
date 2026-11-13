@@ -21,6 +21,7 @@ public partial class SetupWindow : Window
     {
         InitializeComponent();
         PathBox.Text = Installation.DefaultDirectory;
+        SetOptions(true); // выбор папки и ярлыков виден сразу
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !installing) Close(); };
     }
 
@@ -51,7 +52,7 @@ public partial class SetupWindow : Window
 
     private void BrowseClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Куда поставить ronet111?" };
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Куда поставить SV FIXER PC?" };
         try
         {
             var current = PathBox.Text.Trim();
@@ -66,13 +67,13 @@ public partial class SetupWindow : Window
 
     private void DefaultFolderClick(object sender, RoutedEventArgs e) => PathBox.Text = Installation.DefaultDirectory;
 
-    /// <summary>Выбранная папка, не называющаяся ronet111, превращается в &lt;папка&gt;\ronet111.</summary>
+    /// <summary>Выбранная папка, не называющаяся SV-FIXER-PC, превращается в &lt;папка&gt;\ronet111.</summary>
     private static string WithAppFolder(string picked)
     {
         var trimmed = Path.TrimEndingDirectorySeparator(picked.Trim().Trim('"'));
         if (trimmed.Length == 0) return picked;
-        return string.Equals(Path.GetFileName(trimmed), "ronet111", StringComparison.OrdinalIgnoreCase)
-            ? trimmed : Path.Combine(trimmed, "ronet111");
+        return string.Equals(Path.GetFileName(trimmed), "SV-FIXER-PC", StringComparison.OrdinalIgnoreCase)
+            ? trimmed : Path.Combine(trimmed, "SV-FIXER-PC");
     }
 
     private bool TryResolveDirectory(out string directory)
@@ -82,7 +83,7 @@ public partial class SetupWindow : Window
         if (text.Length == 0) { ShowError("Укажи папку для установки."); return false; }
         try
         {
-            if (!Path.IsPathFullyQualified(text)) { ShowError("Нужен полный путь, например C:\\Programs\\ronet111."); return false; }
+            if (!Path.IsPathFullyQualified(text)) { ShowError("Нужен полный путь, например C:\\Programs\\SV-FIXER-PC."); return false; }
             var full = Path.GetFullPath(text).TrimEnd('\\', '/');
             var root = Path.GetPathRoot(full)?.TrimEnd('\\', '/');
             if (string.IsNullOrEmpty(full) || string.Equals(full, root, StringComparison.OrdinalIgnoreCase))

@@ -1,6 +1,6 @@
 <Window x:Class="ronet111.MainWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="ronet111" Width="600" Height="740" MinWidth="500" MinHeight="680"
+ Title="SV FIXER PC" Width="600" Height="740" MinWidth="500" MinHeight="680"
  WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
  Background="{StaticResource Bg}" Foreground="{StaticResource TextPrimary}" FontFamily="{StaticResource Body}" FontSize="13"
  UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Icon="Assets/app.ico">
@@ -77,8 +77,8 @@
     <Run Text="R&#x2009;O" Foreground="{StaticResource Accent}"/><Run Text="&#x2009;N&#x2009;E&#x2009;T"/>
    </TextBlock>
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,10,0">
-    <Button Click="MinimizeWindow" Style="{StaticResource Icon}" Content="&#xE921;" ToolTip="Свернуть в трей" AutomationProperties.Name="Свернуть"/>
-    <Button Click="CloseWindow" Style="{StaticResource Close}" Content="&#xE8BB;" ToolTip="Закрыть" AutomationProperties.Name="Закрыть"/>
+    <Button Click="MinimizeWindow" Style="{StaticResource Icon}" Content="&#xE921;" ToolTip="Свернуть" AutomationProperties.Name="Свернуть"/>
+    <Button Click="CloseWindow" Style="{StaticResource Close}" Content="&#xE8BB;" ToolTip="Закрыть в трей" AutomationProperties.Name="Закрыть"/>
    </StackPanel>
   </Grid>
 
@@ -161,6 +161,22 @@
        <CheckBox x:Name="TelegramSwitch" Click="ToggleTelegram" Style="{StaticResource Switch}" AutomationProperties.Name="Прокси для Telegram"/>
       </StackPanel>
      </Border>
+
+     <!-- Roblox: search any game and start it in the player. -->
+     <Border Background="{StaticResource Surface}" BorderBrush="#1C1C20" BorderThickness="1" CornerRadius="30" Padding="10,9,14,9"
+             HorizontalAlignment="Center" Margin="0,12,0,0">
+      <StackPanel Orientation="Horizontal">
+       <Grid Width="34" Height="34" VerticalAlignment="Center">
+        <Ellipse Fill="#2A2A30"/>
+        <TextBlock Text="&#xE7FC;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#F2F2F3" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       </Grid>
+       <StackPanel Margin="12,0,14,0" VerticalAlignment="Center" MinWidth="170">
+        <TextBlock Text="Roblox" FontFamily="{StaticResource BodyMedium}" FontSize="14"/>
+        <TextBlock Text="Найти любую игру и запустить" Style="{StaticResource Caption}" FontSize="11" LineHeight="15" Margin="0,1,0,0"/>
+       </StackPanel>
+       <Button Click="ShowPage" Tag="Games" Content="Выбрать" Style="{StaticResource Small}" VerticalAlignment="Center" AutomationProperties.Name="Найти игру Roblox"/>
+      </StackPanel>
+     </Border>
     </StackPanel>
 
     <!-- Navigation sits at the bottom edge, away from the orb: icons only, names in tooltips. -->
@@ -172,7 +188,7 @@
       <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="17" Foreground="#8AB4FF"/>
      </Button>
      <Button Click="OpenLink" Tag="https://t.me/sanyakiller111" ToolTip="Канал автора в Telegram" AutomationProperties.Name="Автор">
-      <TextBlock Text="&#xE77B;" FontFamily="Segoe MDL2 Assets" FontSize="17" Foreground="#8AB4FF"/>
+      <Image Source="{StaticResource Telegram}" Width="22" Height="22"/>
      </Button>
      <Button Click="OpenLink" Tag="https://pay.cloudtips.ru/p/3d559276" ToolTip="Поддержать автора" AutomationProperties.Name="Поддержать">
       <Path Fill="#EF4444" Width="19" Height="17" Stretch="Uniform"
@@ -182,6 +198,35 @@
       <Image Source="{StaticResource Info}" Width="22" Height="22"/>
      </Button>
     </StackPanel>
+   </Grid>
+
+   <!-- Roblox games -->
+   <Grid x:Name="GamesPage" Visibility="Collapsed" Background="{StaticResource Bg}">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <DockPanel Style="{StaticResource PageHeader}">
+     <Button Click="ShowPage" Tag="Home" Style="{StaticResource Icon}" FontSize="13" Content="&#xE72B;" AutomationProperties.Name="Назад"/>
+     <TextBlock Text="Игры Roblox" Style="{StaticResource Title}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+    </DockPanel>
+    <Grid Grid.Row="1" Margin="28,0,28,12" MaxWidth="520">
+     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <TextBox x:Name="GameQuery" MaxLength="60" KeyDown="GameQueryKeyDown" AutomationProperties.Name="Название игры" VerticalContentAlignment="Center"/>
+     <Button x:Name="GameSearchButton" Grid.Column="1" Click="SearchGames" Content="Найти" Style="{StaticResource Primary}" Padding="18,8" Margin="8,0,0,0"/>
+    </Grid>
+    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="520" Margin="28,0,28,18">
+     <TextBlock x:Name="GameStatus" Text="Введи название игры, например Murder Mystery 2, и нажми «Найти»." Style="{StaticResource Caption}" Margin="0,0,0,8" TextWrapping="Wrap"/>
+     <ItemsControl x:Name="GameResults"><ItemsControl.ItemTemplate><DataTemplate>
+      <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,8">
+       <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel Margin="0,0,12,0">
+         <TextBlock Text="{Binding Name}" Style="{StaticResource Heading}" TextTrimming="CharacterEllipsis"/>
+         <TextBlock Text="{Binding Players}" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+        </StackPanel>
+        <Button Grid.Column="1" Click="PlayGame" Tag="{Binding PlaceId}" Content="Играть" Style="{StaticResource Primary}" Padding="16,7" VerticalAlignment="Center"/>
+       </Grid>
+      </Border>
+     </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+    </StackPanel></ScrollViewer>
    </Grid>
 
    <!-- Settings -->
@@ -209,6 +254,16 @@
         <TextBlock Text="Пока обход работает, стоит публичный DNS Cloudflare, и в Roblox загружаются иконки игр и аватарки. Выключишь обход, верну твой DNS." Style="{StaticResource Caption}" Margin="0,4,0,0"/>
        </StackPanel>
        <CheckBox x:Name="RobloxDnsSwitch" Grid.Column="1" Click="ToggleRobloxDns" Style="{StaticResource Switch}" AutomationProperties.Name="Публичный DNS для картинок Roblox"/>
+      </Grid>
+     </Border>
+     <Border Style="{StaticResource Card}">
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <StackPanel Margin="0,0,16,0">
+        <TextBlock Text="Российские сайты напрямую" Style="{StaticResource Heading}"/>
+        <TextBlock Text="Если у тебя включён VPN (Happ), банки, МТС и Госуслуги не пускают заграничный адрес. Пока обход работает, сети России идут мимо VPN. Нужны права администратора." Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+       </StackPanel>
+       <CheckBox x:Name="RuDirectSwitch" Grid.Column="1" Click="ToggleRuDirect" Style="{StaticResource Switch}" AutomationProperties.Name="Российские сайты напрямую, мимо VPN"/>
       </Grid>
      </Border>
      <Border Style="{StaticResource Card}"><StackPanel>
@@ -273,6 +328,8 @@
     <DockPanel Style="{StaticResource PageHeader}">
      <Button Click="ShowPage" Tag="Services" Style="{StaticResource Icon}" FontSize="13" Content="&#xE72B;" AutomationProperties.Name="Назад"/>
      <Button DockPanel.Dock="Right" Click="ClearEvents" Content="Очистить" Style="{StaticResource Small}"/>
+     <Button DockPanel.Dock="Right" Click="SaveReport" Content="Сохранить" Style="{StaticResource Small}" Margin="0,0,8,0" ToolTip="Сохранить отчёт для поддержки в .txt"/>
+     <Button DockPanel.Dock="Right" Click="CopyReport" Content="Отчёт для поддержки" Style="{StaticResource Small}" Margin="0,0,8,0" ToolTip="Копирует безопасный текстовый отчёт: личные данные скрыты"/>
      <TextBlock Text="Журнал" Style="{StaticResource Title}" VerticalAlignment="Center" Margin="8,0,0,0"/>
     </DockPanel>
     <Border Grid.Row="1" Style="{StaticResource Card}" Margin="28,0,28,0" Padding="16,12"><Grid>
@@ -287,7 +344,7 @@
       <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Items.Count, ElementName=Events}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
      </TextBlock>
     </Grid></Border>
-    <TextBlock Grid.Row="2" Text="Последние 200 событий. Очищается при закрытии приложения." Style="{StaticResource Caption}" Margin="32,10,32,16"/>
+    <TextBlock Grid.Row="2" Text="Последние 200 событий. Очищается при закрытии приложения. Если что-то не работает, нажми «Отчёт для поддержки» и пришли текст автору." Style="{StaticResource Caption}" Margin="32,10,32,16"/>
    </Grid>
   </Grid>
  </Grid>

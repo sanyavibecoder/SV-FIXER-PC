@@ -107,6 +107,7 @@ public static class EngineBroker
                         await engine.StartAsync(command[6..], budget.Token).ConfigureAwait(false);
                     }
                     else if (command is "dns-apply" or "dns-restore") await engine.DnsCoreAsync(command, budget.Token).ConfigureAwait(false);
+                    else if (command is "ru-apply" or "ru-remove") await engine.RuCoreAsync(command, budget.Token).ConfigureAwait(false);
                     else if (command != "status") error = "Неизвестная команда помощника.";
                 }
                 catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or

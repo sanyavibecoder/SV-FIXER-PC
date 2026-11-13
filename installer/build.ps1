@@ -30,7 +30,7 @@ try {
         "-p:Version=$Version" -p:DebugType=None -p:DebugSymbols=false -warnaserror
     if ($LASTEXITCODE -ne 0) { throw 'Could not publish the self-contained application.' }
 
-    $name = "ronet111-$Version-win-x64.msi"
+    $name = "SV-FIXER-PC-$Version-win-x64.msi"
     $package = Join-Path $staging $name
     & $WixPath build (Join-Path $PSScriptRoot 'ronet111.wxs') -arch x64 `
         -bindpath "payload=$payload" -define "ProductVersion=$Version" -define "IconPath=$(Join-Path $projectRoot 'desktop/Assets/app.ico')" -out $package

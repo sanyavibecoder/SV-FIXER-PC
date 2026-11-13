@@ -133,7 +133,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         CloseHandle(process.hProcess);
         return static_cast<int>(code);
     } catch (...) {
-        if (!broker) MessageBoxW(nullptr, L"Не удалось распаковать или запустить ronet111.", L"ronet111", MB_ICONERROR);
+        if (!broker) MessageBoxW(nullptr, L"Не удалось распаковать или запустить SV FIXER PC.", L"SV FIXER PC", MB_ICONERROR);
         return 1;
     }
 }

@@ -8,10 +8,10 @@ namespace ronet111;
 
 internal sealed record UpdateInfo(Version Version, Uri Download, string Sha256);
 
-// Self-update from the latest GitHub release: the asset ronet111.exe replaces the portable launcher in place.
+// Self-update from the latest GitHub release: the asset SV-FIXER-PC.exe replaces the portable launcher in place.
 internal static class Updater
 {
-    private const string Asset = "ronet111.exe";
+    private const string Asset = "SV-FIXER-PC.exe";
     private const long MaxSize = 400L * 1024 * 1024;
 
     internal static string? Repository { get; } = typeof(Updater).Assembly
@@ -27,7 +27,7 @@ internal static class Updater
     private static HttpClient Client()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd($"ronet111/{Current}");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"SV-FIXER-PC/{Current}");
         return client;
     }
 
@@ -71,7 +71,7 @@ internal static class Updater
         return new(latest, download, digest.ToLowerInvariant());
     }
 
-    // Downloads next to the launcher as ronet111.exe.new and checks SHA-256 before anything is replaced.
+    // Downloads next to the launcher as SV-FIXER-PC.exe.new and checks SHA-256 before anything is replaced.
     internal static async Task<string> DownloadAsync(UpdateInfo update, string launcher, IProgress<double> progress,
         CancellationToken token)
     {

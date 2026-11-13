@@ -20,6 +20,6 @@ jobs:
         shell: pwsh
       - uses: actions/upload-artifact@v4
         with:
-          name: ronet111-win-x64-installer
+          name: SV-FIXER-PC-win-x64-installer
           path: artifacts/installers/*.msi
           if-no-files-found: error

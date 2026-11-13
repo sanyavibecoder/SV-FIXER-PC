@@ -51,6 +51,7 @@ CheckSystemProfile();
 CheckRecovery();
 CheckBypassHealth();
 CheckTelegramBridge();
+CheckRuRoutes();
 await CheckBrokerAsync(timeout.Token);
 Console.WriteLine("Network regression checks passed.");
 return 0;
@@ -447,6 +448,18 @@ static void CheckTelegramBridge()
     Check(TelegramBridge.ParseClient(init, TelegramBridge.NewSecret()) is null, "handshake with a wrong secret was accepted");
     Check(TelegramBridge.Link([0xAB, 0x01], 1234) == "tg://proxy?server=127.0.0.1&port=1234&secret=ddab01", "unexpected tg link");
     Check(TelegramBridge.Link(secret).StartsWith("tg://proxy?server=127.0.0.1&port=21441&secret=dd") && TelegramBridge.Link(secret).Length == 48 + 32, "unexpected default tg link");
+}
+
+static void CheckRuRoutes()
+{
+    Check(System.Runtime.InteropServices.Marshal.SizeOf<RuRoutes.MibIpForwardRow2>() == 104, "MIB_IPFORWARD_ROW2 must be 104 bytes");
+    var parsed = RuRoutes.Parse(string.Join(Environment.NewLine, "5.3.0.0/16", "10.0.0.0/8", "192.168.1.0/24", "5.3.0.1/16", "8.8.8.0/7", "1.2.3.0/4", "abc/24", "::1/128", "31.13.64.0/18"));
+    Check(parsed.Count == 2, "only valid public IPv4 networks must be accepted, got " + parsed.Count);
+    Check(parsed[0] == (0x05030000u, 16), "unexpected first network");
+    var row = RuRoutes.Row(7, IPAddress.Parse("192.168.0.1"), 0x05030000u, 16);
+    Check(row.InterfaceIndex == 7 && row.DestinationPrefix.PrefixLength == 16 && row.DestinationPrefix.Prefix.Family == 2, "unexpected route row");
+    Check(row.DestinationPrefix.Prefix.V4Address == BitConverter.ToUInt32([5, 3, 0, 0], 0), "prefix must be in network byte order");
+    Check(row.NextHop.V4Address == BitConverter.ToUInt32([192, 168, 0, 1], 0), "gateway must be in network byte order");
 }
 
 static void Check(bool condition, string message)

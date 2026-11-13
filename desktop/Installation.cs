@@ -10,7 +10,8 @@ namespace ronet111;
 
 internal static class Installation
 {
-    private const string ExeName = "ronet111.exe";
+    private const string ExeName = "SV-FIXER-PC.exe";
+    private const string LegacyExeName = "ronet111.exe";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ronet111";
 
     private sealed class State
@@ -20,14 +21,14 @@ internal static class Installation
     }
 
     public static string DefaultDirectory { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "ronet111");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "SV-FIXER-PC");
 
     // Указатель install.json всегда лежит в %LOCALAPPDATA%\ronet111, чтобы его находил свежескачанный лаунчер.
     private static string StateFile => Path.Combine(App.LegacyDataDirectory, "install.json");
     private static string StartMenuShortcut => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.Programs), "ronet111.lnk");
+        Environment.GetFolderPath(Environment.SpecialFolder.Programs), "SV FIXER PC.lnk");
     private static string DesktopShortcut => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ronet111.lnk");
+        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "SV FIXER PC.lnk");
 
     public static Version CurrentVersion
     {
@@ -50,8 +51,12 @@ internal static class Installation
             if (s is null || string.IsNullOrWhiteSpace(s.Directory)) return null;
             try
             {
-                var exe = Path.Combine(s.Directory, ExeName);
-                return File.Exists(exe) ? exe : null;
+                foreach (var name in new[] { ExeName, LegacyExeName })
+                {
+                    var exe = Path.Combine(s.Directory, name);
+                    if (File.Exists(exe)) return exe;
+                }
+                return null;
             }
             catch { return null; }
         }
@@ -77,7 +82,7 @@ internal static class Installation
         }));
     }
 
-    /// <summary>Копирует лаунчер в целевой exe через ronet111.exe.tmp блоками по 1 МБ. progress: 0..1. Бросает IOException, если файл занят запущенной копией.</summary>
+    /// <summary>Копирует лаунчер в целевой exe через SV-FIXER-PC.exe.tmp блоками по 1 МБ. progress: 0..1. Бросает IOException, если файл занят запущенной копией.</summary>
     private static async Task<string> CopyLauncherAsync(string directory, IProgress<double>? progress, IProgress<string>? status, CancellationToken ct)
     {
         var source = App.PortableLauncher ?? throw new InvalidOperationException("Не portable-режим.");
@@ -114,7 +119,7 @@ internal static class Installation
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             TryDelete(temp);
-            throw new IOException("Не получилось заменить ronet111.exe: файл занят. Закрой запущенный ronet111 и попробуй ещё раз.", ex);
+            throw new IOException("Не получилось заменить SV-FIXER-PC.exe: файл занят. Закрой запущенный SV FIXER PC и попробуй ещё раз.", ex);
         }
         catch
         {
@@ -143,7 +148,7 @@ internal static class Installation
 
         // Маркер пишем после копирования exe: пока установка не готова, лаунчер не считается «портативным».
         File.WriteAllText(Path.Combine(directory, App.PortableMarker),
-            "Данные ronet111 хранятся в папке data рядом с ronet111.exe." + Environment.NewLine);
+            "Данные SV FIXER PC хранятся в папке data рядом с SV-FIXER-PC.exe." + Environment.NewLine);
 
         status?.Report("Переношу настройки");
         var migrate = progress is null ? null : new Progress0To(progress, 0.8, 0.92);
@@ -246,7 +251,7 @@ internal static class Installation
         catch { }
     }
 
-    /// <summary>Удаляет ronet111.exe.old рядом с установленным exe; ошибки игнорируются.</summary>
+    /// <summary>Удаляет SV-FIXER-PC.exe.old рядом с установленным exe; ошибки игнорируются.</summary>
     internal static void CleanupOld()
     {
         try
@@ -269,11 +274,13 @@ internal static class Installation
 
         bool dataInside = !string.IsNullOrWhiteSpace(directory) && IsInside(App.DataDirectory, directory);
         bool deleteData = Dialog.Ask(
-            dataInside ? "Удалить папку ronet111 вместе с данными (настройки, профили, журналы)?"
-                       : "Удалить и данные ronet111 (настройки, кэш)?", "Удаление ronet111");
+            dataInside ? "Удалить папку SV FIXER PC вместе с данными (настройки, профили, журналы)?"
+                       : "Удалить и данные SV FIXER PC (настройки, кэш)?", "Удаление SV FIXER PC");
 
         TryDelete(StartMenuShortcut);
         TryDelete(DesktopShortcut);
+        TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "ronet111.lnk"));
+        TryDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ronet111.lnk"));
         try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
         TryDelete(StateFile);
 
@@ -311,7 +318,7 @@ internal static class Installation
     private static IEnumerable<string> BuildCleanup(string directory)
     {
         if (IsProtected(directory) || !System.IO.Directory.Exists(directory)) yield break;
-        var allowed = new[] { ExeName, ExeName + ".old", ExeName + ".new" };
+        var allowed = new[] { ExeName, ExeName + ".old", ExeName + ".new", LegacyExeName, LegacyExeName + ".old", LegacyExeName + ".new" };
         bool onlyOurs;
         try
         {
@@ -371,7 +378,7 @@ internal static class Installation
             l.TargetPath = exe;
             l.WorkingDirectory = Path.GetDirectoryName(exe);
             l.IconLocation = exe + ",0";
-            l.Description = "ronet111";
+            l.Description = "SV FIXER PC";
             l.Save();
         }
         finally
@@ -386,9 +393,9 @@ internal static class Installation
         long size = 0;
         try { size = new FileInfo(exe).Length / 1024; } catch { }
         using var key = Registry.CurrentUser.CreateSubKey(UninstallKey);
-        key.SetValue("DisplayName", "ronet111");
+        key.SetValue("DisplayName", "SV FIXER PC");
         key.SetValue("DisplayVersion", CurrentVersion.ToString());
-        key.SetValue("Publisher", "ronet111");
+        key.SetValue("Publisher", "SV FIXER PC");
         key.SetValue("DisplayIcon", exe);
         key.SetValue("InstallLocation", directory);
         key.SetValue("UninstallString", $"\"{exe}\" --uninstall");

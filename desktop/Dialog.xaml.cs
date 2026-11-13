@@ -23,11 +23,11 @@ public partial class Dialog : Window
     }
 
     /// <summary>Сообщение с кнопкой OK.</summary>
-    internal static void ShowMessage(string message, string title = "ronet111", Window? owner = null) =>
+    internal static void ShowMessage(string message, string title = "SV FIXER PC", Window? owner = null) =>
         Run(new Dialog(title, message, false), owner);
 
     /// <summary>Вопрос Да/Нет; true — «Да». По умолчанию и по Esc — «Нет».</summary>
-    internal static bool Ask(string message, string title = "ronet111", Window? owner = null) =>
+    internal static bool Ask(string message, string title = "SV FIXER PC", Window? owner = null) =>
         Run(new Dialog(title, message, true), owner);
 
     private static bool Run(Dialog dialog, Window? owner)

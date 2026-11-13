@@ -1,6 +1,6 @@
 <Window x:Class="ronet111.Dialog"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="ronet111" Width="420" SizeToContent="Height"
+ Title="SV FIXER PC" Width="420" SizeToContent="Height"
  WindowStyle="None" ResizeMode="NoResize"
  ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Icon="Assets/app.ico"
  Background="{StaticResource Bg}" Foreground="{StaticResource TextPrimary}" FontFamily="{StaticResource Body}" FontSize="13"

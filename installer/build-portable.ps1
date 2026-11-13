@@ -43,7 +43,7 @@ call "$vcvars" >nul
 if errorlevel 1 exit /b 1
 rc /nologo /fo payload.res payload.rc
 if errorlevel 1 exit /b 1
-cl /nologo /utf-8 /std:c++17 /O2 /EHsc /MT /W4 /WX portable.cpp payload.res /link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /OUT:ronet111.exe advapi32.lib ole32.lib shell32.lib user32.lib
+cl /nologo /utf-8 /std:c++17 /O2 /EHsc /MT /W4 /WX portable.cpp payload.res /link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /OUT:SV-FIXER-PC.exe advapi32.lib ole32.lib shell32.lib user32.lib
 "@ | Set-Content -LiteralPath (Join-Path $staging 'build-launcher.cmd') -Encoding ascii
 
     Push-Location -LiteralPath $staging
@@ -54,8 +54,8 @@ cl /nologo /utf-8 /std:c++17 /O2 /EHsc /MT /W4 /WX portable.cpp payload.res /lin
     finally { Pop-Location }
 
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-    $destination = Join-Path (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath 'ronet111.exe'
-    Copy-Item -LiteralPath (Join-Path $staging 'ronet111.exe') -Destination $destination
+    $destination = Join-Path (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath 'SV-FIXER-PC.exe'
+    Copy-Item -LiteralPath (Join-Path $staging 'SV-FIXER-PC.exe') -Destination $destination
     Get-FileHash -LiteralPath $destination -Algorithm SHA256
 }
 finally {

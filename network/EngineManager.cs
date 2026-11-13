@@ -92,6 +92,36 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
     /// <summary>Puts the user's own DNS back; a no-op when nothing was changed.</summary>
     public Task RestoreDnsFixAsync() => ExclusiveAsync(() => DnsCoreAsync("dns-restore", CancellationToken.None), CancellationToken.None);
 
+    /// <summary>Маршруты российских сетей мимо туннеля, пока обход работает; список уже должен лежать в папке данных.</summary>
+    public Task ApplyRuRoutesAsync(CancellationToken token) => ExclusiveAsync(() => RuCoreAsync("ru-apply", token), token);
+
+    public Task RemoveRuRoutesAsync() => ExclusiveAsync(() => RuCoreAsync("ru-remove", CancellationToken.None), CancellationToken.None);
+
+    internal async Task RuCoreAsync(string command, CancellationToken token)
+    {
+        await gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (useBroker)
+            {
+                if (broker is null)
+                {
+                    if (command == "ru-remove") return;
+                    throw new InvalidOperationException("Сначала включи обход.");
+                }
+                await SendToBrokerAsync(command, token).ConfigureAwait(false);
+                return;
+            }
+            string directory = Path.GetDirectoryName(Path.GetFullPath(storage))!;
+            await Task.Run(() =>
+            {
+                if (command == "ru-apply") log($"Маршруты России напрямую: {RuRoutes.Apply(directory)} сетей.");
+                else RuRoutes.Remove(directory);
+            }, token).ConfigureAwait(false);
+        }
+        finally { gate.Release(); }
+    }
+
     internal async Task DnsCoreAsync(string command, CancellationToken token)
     {
         await gate.WaitAsync(token).ConfigureAwait(false);
@@ -237,7 +267,7 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
     internal void CheckPrerequisites()
     {
         if (!useBroker && !IsAdministrator())
-            throw new InvalidOperationException("Для запуска WinDivert откройте ronet111 с правами администратора.");
+            throw new InvalidOperationException("Для запуска WinDivert откройте SV FIXER PC с правами администратора.");
         string? conflict = FindConflict();
         if (conflict is not null) throw new InvalidOperationException($"Обнаружен возможный конфликт: {conflict}.");
     }
@@ -444,7 +474,7 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         bool entered;
         try { entered = mutex.WaitOne(0); }
         catch (AbandonedMutexException) { entered = true; }
-        if (!entered) throw new InvalidOperationException("Другой экземпляр ronet111 запускает zapret.");
+        if (!entered) throw new InvalidOperationException("Другой экземпляр SV FIXER PC запускает zapret.");
         try
         {
             CheckPrerequisites();
