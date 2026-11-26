@@ -8,11 +8,10 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -38,19 +37,25 @@ public partial class MainWindow : Window
     private CancellationTokenSource? checkStop;
     private CancellationTokenSource? engineStop;
     private int? adapterRestartIndex;
+    private bool applyingRuRoutes;
+    private string? ruRoutePath;
+    private DateTimeOffset nextRuRouteRefresh;
+    private DateTimeOffset nextRuListRefresh;
     private Task? engineWork;
+    private string? engineOperation;
     private readonly EngineRecovery recovery = new();
     private readonly BypassHealth bypassHealth = new();
+    private bool repairingVideo;
     private DateTimeOffset nextHealthCheck;
     private bool initialized;
-    private bool closing;
+    private volatile bool closing;
     private bool canClose;
     // Крестик прячет окно в трей; по-настоящему закрывается только через Quit() (меню трея, обновление, выход из Windows).
     private bool quitting;
     private bool trayHintShown;
     private bool probeRequested;
-    private ProbeResult[] results = [];
-    private readonly Dictionary<string, string> manualResults = [];
+    private bool intentionalStop;
+    private bool restoringStartupDns;
     private static readonly Color DotOff = Color.FromRgb(0x8A, 0x8A, 0x90);
     private static readonly Color DotOn = Color.FromRgb(0x5B, 0x9B, 0xFF);
     private static readonly Color DotWarning = Color.FromRgb(0xF5, 0xB0, 0x41);
@@ -61,21 +66,21 @@ public partial class MainWindow : Window
     private static readonly string TelegramKeyFile = Path.Combine(DataDirectory, "telegram.key");
     private TelegramBridge? telegram;
     private string engineMessage = "";
-    private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromSeconds(20) };
-    private UpdateInfo? pendingUpdate;
-    private string? restartWith;
+    private readonly Stack<(FrameworkElement Page, FrameworkElement Focus)> pageHistory = new();
+    private FrameworkElement currentPage = null!;
 
     public MainWindow()
     {
         InitializeComponent();
+        string version = $"Версия {Installation.CurrentVersion}";
+        AboutSettingsRow.Content = AboutVersion.Text = InstalledVersion.Text = version;
+        InitializeJournal();
         BuildServiceTiles();
         IsVisibleChanged += (_, _) => OnVisibilityChanged();
-        SourceInitialized += (_, _) => RoundCorners();
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != Key.Escape || HomePage.Visibility == Visibility.Visible) return;
-            // Check and Journal live inside Settings, so Escape steps back one level.
-            SelectPage(ServicesPage.Visibility == Visibility.Visible ? HomePage : ServicesPage);
+            bool back = e.Key == Key.Escape || (e.SystemKey == Key.Left && Keyboard.Modifiers == ModifierKeys.Alt);
+            if (back && GoBack()) e.Handled = true;
         };
         tray = new TrayIcon("SV FIXER PC", () => Dispatcher.BeginInvoke(ShowFromTray), () => Dispatcher.BeginInvoke(Quit));
         // A process started from another one can get a minimized first show; it must not vanish into the tray.
@@ -119,20 +124,17 @@ public partial class MainWindow : Window
 
         routing = new(profile);
         DomainExceptions.Text = string.Join(Environment.NewLine, profile.DomainExceptions ?? []);
+        RuDirectDomainsInput.Text = string.Join(Environment.NewLine, profile.RuDirectDomains);
         RobloxDnsSwitch.IsChecked = profile.RobloxDns;
         RuDirectSwitch.IsChecked = profile.RuDirect;
-        // Only a power cut or a killed helper leaves public DNS behind; it is put back on the next stop of the bypass.
-        if (DnsFix.Pending(DnsFix.BackupFile(DataDirectory)))
-            AddEvent("С прошлого раза остался мой DNS. Включи и выключи обход, и я верну твой DNS.");
-        ManualChoice.ItemsSource = new ManualScenario[]
+        if (RuRoutes.HasLegacyRoutesThisBoot(DataDirectory))
+            AddEvent("[Российские сайты напрямую] Могли остаться маршруты старой версии. Перезагрузи Windows, чтобы их убрать.");
+        if (File.Exists(DnsFix.BackupFile(DataDirectory)))
         {
-            new("Видео на YouTube", "Включи любое видео в браузере на пару минут и перемотай его."),
-            new("Игра в Roblox", "Зайди в любую игру через Roblox Player."),
-            new("Вход в Discord", "Открой Discord и список каналов."),
-            new("Голос в Discord", "Зайди в голосовой канал и проверь, что тебя слышно и ты слышишь."),
-            new("Telegram", "Открой Telegram и пролистай пару чатов.")
-        };
-        ManualChoice.SelectedIndex = 0;
+            AddEvent("С прошлого запуска осталась резервная копия DNS. Восстановлю настройки без включения обхода.");
+            Loaded += RestoreStartupDns;
+        }
+        InitializeDiagnostics();
         SelectPage(HomePage);
         initialized = true;
         ShowNetwork();
@@ -142,64 +144,41 @@ public partial class MainWindow : Window
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
         if (File.Exists(TelegramKeyFile + ".on")) StartTelegram(openApp: false);
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
-        if (Updater.Enabled)
-        {
-            Updater.Cleanup(App.PortableLauncher!);
-            updateTimer.Tick += (_, _) => CheckForUpdates();
-            updateTimer.Start();
-        }
+        InitializeUpdates();
     }
 
-    // First check shortly after start, then every six hours.
-    private async void CheckForUpdates()
+    private async void RestoreStartupDns(object sender, RoutedEventArgs e)
     {
-        updateTimer.Interval = TimeSpan.FromHours(6);
-        if (closing || pendingUpdate is not null) return;
-        UpdateInfo? update;
-        try { update = await Updater.CheckAsync(CancellationToken.None); }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException
-            or InvalidOperationException or KeyNotFoundException)
-        {
-            Trace.WriteLine($"Проверка обновлений: {error.Message}");
-            return;
-        }
-        if (update is null || closing) return;
-        pendingUpdate = update;
-        UpdateButton.Content = $"Доступно обновление {update.Version}";
-        UpdateButton.ToolTip = "Нажми, чтобы скачать и установить";
-        UpdateButton.Visibility = Visibility.Visible;
-        AddEvent($"Доступна версия {update.Version}.");
-        // Окно спрятано в трей или свёрнуто на панель задач: показываем значок в трее и уведомление.
-        if (!IsVisible || WindowState == WindowState.Minimized)
-        {
-            tray.Show();
-            tray.ShowBalloon("SV FIXER PC", $"Доступна версия {update.Version}. Открой приложение, чтобы обновить.");
-        }
-    }
-
-    private async void InstallUpdate(object sender, RoutedEventArgs e)
-    {
-        if (pendingUpdate is not { } update || App.PortableLauncher is not { } launcher) return;
-        UpdateButton.IsEnabled = false;
-        UpdateButton.Content = "Скачиваю 0%";
-        var progress = new Progress<double>(share => UpdateButton.Content = $"Скачиваю {share:P0}");
+        Loaded -= RestoreStartupDns;
+        if (closing || !File.Exists(DnsFix.BackupFile(DataDirectory))) return;
+        restoringStartupDns = true;
         try
         {
-            string downloaded = await Updater.DownloadAsync(update, launcher, progress, CancellationToken.None);
-            UpdateButton.Content = "Устанавливаю…";
-            Updater.Apply(launcher, downloaded);
-            Installation.RecordVersion(update.Version);
-            AddEvent($"Обновление {update.Version} установлено, перезапускаю.");
-            restartWith = launcher;
-            Quit();
+            await RunEngineWorkAsync(async token =>
+            {
+                AddEvent("[Восстановление DNS] Возвращаю настройки после незавершённого сеанса.");
+                await engine.RestoreDnsFixAsync(token);
+                AddEvent("[Восстановление DNS] Настройки восстановлены; обход не включался.");
+            });
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or UnauthorizedAccessException
-            or InvalidDataException or OperationCanceledException or InvalidOperationException)
+        finally
         {
-            AddEvent("Обновление не установлено: " + error.Message);
-            UpdateButton.Content = "Не вышло. Повторить";
-            UpdateButton.IsEnabled = true;
+            restoringStartupDns = false;
+            if (!closing && File.Exists(DnsFix.BackupFile(DataDirectory)) && engineError is null)
+            {
+                engineError = "Восстановление DNS не завершено. Открой приложение повторно и подтверди запрос прав Windows.";
+                AddEvent("[Восстановление DNS] " + engineError);
+            }
+            RenderState();
         }
+    }
+
+    private static void SetStatusText(TextBlock status, string text)
+    {
+        if (status.Text == text) return;
+        status.Text = text;
+        if (status.IsVisible && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            UIElementAutomationPeer.CreatePeerForElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     /// <summary>Повторный запуск попросил показать окно.</summary>
@@ -210,7 +189,11 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Новая версия или удаление попросили выйти: обход останавливается как при выходе из меню трея.</summary>
-    internal void QuitFromOutside() => Quit();
+    internal void QuitFromOutside()
+    {
+        restartWith = null;
+        Quit();
+    }
 
     private void ShowFromTray()
     {
@@ -227,85 +210,33 @@ public partial class MainWindow : Window
         var current = engine.Current;
         bool busy = engineStop is not null;
         bool running = current is not null;
-        bool measured = results.Any(result => !result.Unmeasured && !result.Scenario.StartsWith("Контроль · ", StringComparison.Ordinal));
-        bool failed = results.Any(result => !result.Unmeasured && !result.Passed);
         var (failTitle, failDetail) = SummarizeFailures();
-        Status.Text = busy ? "Включаю" : running ?
-            (measured && failed ? failTitle : "Обход включён") :
+        bool failed = failTitle is not null;
+        Status.Text = busy ? (restoringStartupDns ? "Восстанавливаю DNS" : "Включаю") : running ?
+            failTitle ?? "Обход включён" :
             recovery.Strategy is not null ? "Перезапускаю" : engineError is not null ? "Не получилось" : "Обход выключен";
-        Detail.Text = Plain(engineError ?? (busy ? "Подбираю настройки под твою сеть." : running ? (measured ?
-            (failed ? failDetail + " " : "") + CheckSummary.Text :
-            "Всё работает в фоне. Если что-то перестанет открываться, я подберу другие настройки.") : "Нажми на маскота, чтобы включить."));
-        tray.SetTip(running && !busy && measured && failed ? failTitle : "SV FIXER PC");
+        Detail.Text = Plain(engineError ?? (busy ? (restoringStartupDns
+            ? "Возвращаю настройки сети после прошлого сеанса. Подтверди запрос Windows, если он появится."
+            : "Подбираю настройки под твою сеть.") : running ? (checkStop is not null ?
+            "Проверяю доступность сервисов." : failed ? failDetail :
+            results.Length > 0 ? CheckSummary.Text : "Результатов проверки сервисов пока нет.")
+            : "Нажми на маскота, чтобы включить."));
+        tray.SetTip((running && !busy ? failTitle : null) ?? "SV FIXER PC");
         ApplyLook(busy || recovery.Strategy is not null ? Look.Busy : running ? (failed ? Look.Warning : Look.On) :
             engineError is not null ? Look.Error : Look.Off);
         ShowServices(running && !busy && recovery.Strategy is null);
         Power.IsEnabled = !busy;
         DomainExceptions.IsEnabled = !busy && !running && recovery.Strategy is null;
         CheckButton.IsEnabled = checkStop is null && !busy;
-        CancelChecksButton.IsEnabled = checkStop is not null;
+        RepairVideoButton.IsEnabled = checkStop is null && !busy && current?.Targets.HasFlag(BypassTargets.YouTube) == true;
+        CancelChecksButton.IsEnabled = checkStop is not null || repairingVideo;
+        CancelChecksButton.Visibility = CancelChecksButton.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
         ExportButton.IsEnabled = results.Length != 0 || manualResults.Count != 0;
+        ExportButton.Visibility = ExportButton.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ManualResultActions.IsEnabled = !busy;
         CancelMainButton.IsEnabled = busy;
         CancelMainButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
     }
-
-    // Names the failed services and parts so the status says what is broken, not just that something is.
-    private (string Title, string Detail) SummarizeFailures()
-    {
-        var failures = results.Where(result => !result.Unmeasured && !result.Passed &&
-            !result.Scenario.StartsWith("Контроль · ", StringComparison.Ordinal)).ToArray();
-        if (failures.Length == 0) return ("Не всё открывается", "");
-        var groups = failures.GroupBy(result => ServiceOf(result.Scenario)).ToArray();
-        string title = groups.Length switch
-        {
-            1 => "Не открывается: " + groups[0].Key,
-            2 => "Не открывается: " + groups[0].Key + ", " + groups[1].Key,
-            _ => $"Не открывается: {groups[0].Key} и ещё {groups.Length - 1}"
-        };
-        var detail = groups.Select(group => group.Key + ": " + string.Join(", ", group
-            .GroupBy(result => PartName(result.Scenario) + " (" + ReasonName(result.Failure) + ")")
-            .Select(part => part.Key).Distinct())).ToArray();
-        return (title, string.Join("; ", detail) + ".");
-    }
-
-    private static string ServiceOf(string scenario)
-    {
-        int at = scenario.IndexOf(" · ", StringComparison.Ordinal);
-        return at > 0 ? scenario[..at] : scenario;
-    }
-
-    private static string PartName(string scenario)
-    {
-        string part = scenario.IndexOf(" · ", StringComparison.Ordinal) is var at and >= 0 ? scenario[(at + 3)..] : scenario;
-        return scenario switch
-        {
-            Diagnostics.RobloxAssets => "картинки и иконки",
-            Diagnostics.RobloxApi => "API картинок",
-            Diagnostics.DiscordGateway => "Gateway (соединение приложения)",
-            Diagnostics.YouTubeMedia => "видео",
-            Diagnostics.YouTubeQuic => "HTTP/3",
-            _ => part switch
-            {
-                "медиаданные" => "видео",
-                "страница видео" => "страница видео",
-                "голос" => "голос",
-                _ => part
-            }
-        };
-    }
-
-    private static string ReasonName(Failure failure) => failure switch
-    {
-        Failure.NoNetwork => "нет сети",
-        Failure.Dns => "ошибка DNS",
-        Failure.Timeout => "таймаут",
-        Failure.Refused => "соединение сброшено",
-        Failure.Certificate => "ошибка сертификата",
-        Failure.Tls => "ошибка TLS",
-        Failure.Http => "ошибка HTTP",
-        Failure.Content => "неверный ответ",
-        _ => "сбой"
-    };
 
     private void ShowNetwork()
     {
@@ -323,6 +254,7 @@ public partial class MainWindow : Window
     {
         if (closing || refreshing) return;
         refreshing = true;
+        string previousPath = routing.Snapshot.PathSignature;
         bool changed;
         try { changed = await Task.Run(routing.Refresh); }
         finally { refreshing = false; }
@@ -333,7 +265,7 @@ public partial class MainWindow : Window
             bypassHealth.ResetSamples();
             CancelChecks();
             ClearResults();
-            if (changed) AddEvent("Сетевой маршрут изменился.");
+            if (changed && previousPath != routing.Snapshot.PathSignature) AddEvent("Сетевой маршрут изменился.");
             if (engine.Current is not null || probeRequested) BeginDiagnostics(background: true);
         }
 
@@ -355,6 +287,16 @@ public partial class MainWindow : Window
             }, () => recovery.StartFailed(running.Id));
         }
         else if (routing.Snapshot.Direct?.IPv4 == engine.BoundInterfaceIndex) adapterRestartIndex = null;
+        if (engineStop is null && engine.Current is not null && profile.RuDirect && !applyingRuRoutes)
+        {
+            var current = routing.Snapshot;
+            if (RuRoutes.Needed(current))
+            {
+                if (recheck || ruRoutePath != current.PathSignature || DateTimeOffset.UtcNow >= nextRuRouteRefresh)
+                    _ = ApplyRuRoutesAsync(CancellationToken.None);
+            }
+            else if (ruRoutePath is not null) _ = RemoveRuRoutesAsync();
+        }
         if (engine.Current is not null && DateTimeOffset.UtcNow >= nextHealthCheck &&
             (CanAutoRepair || results.Any(result => !result.Unmeasured && !result.Passed)))
             BeginDiagnostics(background: true);
@@ -371,7 +313,11 @@ public partial class MainWindow : Window
 
     private void CheckServices(object sender, RoutedEventArgs e)
     {
-        routing.Refresh();
+        if (routing.Refresh())
+        {
+            bypassHealth.ResetSamples();
+            ClearResults();
+        }
         ShowNetwork();
         BeginDiagnostics();
     }
@@ -381,16 +327,48 @@ public partial class MainWindow : Window
         string text = VideoUrl.Text.Trim();
         if (text.Length == 0) return null;
         if (Uri.TryCreate(text, UriKind.Absolute, out var uri) && Diagnostics.IsVideoUrl(uri)) return uri;
-        throw new FormatException("Укажи адрес YouTube /watch или свежий запрос googlevideo.com/videoplayback.");
+        throw new FormatException("Укажи ссылку на видео YouTube или свежий URL запроса googlevideo.com/videoplayback.");
     }
 
-    private async void BeginDiagnostics(bool background = false)
+    private async void RepairVideo(object sender, RoutedEventArgs e)
+    {
+        if (checkStop is not null || engine.Current is not { } current || !current.Targets.HasFlag(BypassTargets.YouTube)) return;
+        Uri? watch;
+        try { watch = WatchUrl(); }
+        catch (FormatException error) { SetPendingCheckSummary(error.Message); return; }
+        if (watch is null)
+        {
+            SetPendingCheckSummary("Вставь ссылку на видео, которое зависает.");
+            VideoUrl.Focus();
+            return;
+        }
+        routing.Refresh();
+        if (!CanAutoRepair)
+        {
+            SetPendingCheckSummary("Для восстановления видео нужен автоматический режим и прямой маршрут Windows без активного туннеля.");
+            return;
+        }
+        repairingVideo = true;
+        try
+        {
+            await RunEngineWorkAsync(token => TuneAsync(current.Targets, true, token,
+                new HashSet<string> { Diagnostics.YouTubeMedia }, watch), recheckVideo: watch);
+        }
+        finally
+        {
+            repairingVideo = false;
+            RenderState();
+        }
+    }
+
+    private async void BeginDiagnostics(bool background = false, Uri? video = null)
     {
         if (closing || checkStop is not null || engineStop is not null) return;
         Uri? watch;
-        try { watch = background ? null : WatchUrl(); }
-        catch (FormatException error) { CheckSummary.Text = error.Message; return; }
-        string signature = routing.Snapshot.Signature;
+        try { watch = video ?? (background ? null : WatchUrl()); }
+        catch (FormatException error) { SetPendingCheckSummary(error.Message); return; }
+        var route = routing;
+        var network = route.Snapshot;
         var active = engine.Current;
         var targets = active?.Targets ?? Targets;
         if (targets == 0) return;
@@ -398,31 +376,42 @@ public partial class MainWindow : Window
         checkStop = stop;
         nextHealthCheck = DateTimeOffset.UtcNow.AddSeconds(30);
         probeRequested = true;
-        CheckSummary.Text = "Проверяю…";
+        SetPendingCheckSummary("Проверяю доступность сервисов…");
         RenderState();
         IReadOnlySet<string>? repair = null;
         try
         {
-            var measured = await new Diagnostics(routing).RunSystemAsync(targets, watch, stop.Token, detailed: !background,
+            var measured = await new Diagnostics(route).RunSystemAsync(targets, watch, stop.Token, detailed: !background,
                 exceptions: active?.DomainExceptions ?? profile.DomainExceptions);
-            if (routing.Snapshot.Signature != signature || engine.Current?.Id != active?.Id ||
-                checkStop != stop || stop.IsCancellationRequested || closing) return;
+            if (checkStop != stop || stop.IsCancellationRequested || closing) return;
+            if (routing != route || route.Snapshot.Signature != network.Signature || engine.Current?.Id != active?.Id)
+            {
+                ClearResults();
+                return;
+            }
             results = measured;
+            RememberReportRun(measured, background, watch is not null, network.Signature, active?.Id);
             DiagnosticResults.ItemsSource = results.Select(FormatResult).ToArray();
-            bool controls = results.Any(result => result.Scenario.StartsWith("Контроль · ", StringComparison.Ordinal) && result.Passed);
-            CheckSummary.Text = controls ? $"Проверено в {DateTime.Now:HH:mm}." :
-                "Интернет не отвечает: не открылись даже Cloudflare и Google.";
+            LogChecks(measured, background);
+            SetStatusText(CheckSummary, SummarizeChecks(measured));
             if (background && CanAutoRepair && active is not null)
             {
                 // Periodic checks use stable URLs. Expired video links must not initiate a repair.
-                repair = bypassHealth.Observe(signature + "|" + active.Id,
+                repair = bypassHealth.Observe(network.Signature + "|" + active.Id,
                     results.Where(result => result.Scenario != Diagnostics.YouTubeMedia).ToArray());
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            if (checkStop == stop && !closing) SetPendingCheckSummary("Проверка отменена.");
+        }
         catch (Exception error)
         {
-            if (checkStop == stop && !closing) CheckSummary.Text = Plain(error.Message);
+            if (checkStop == stop && !closing)
+            {
+                SetPendingCheckSummary("Не удалось завершить проверку. " + Plain(error.Message));
+                AddFailure("Проверка доступности", error);
+            }
         }
         finally
         {
@@ -436,48 +425,16 @@ public partial class MainWindow : Window
         }
         if (repair is not null)
         {
-            AddEvent("Снова не открывается: " + string.Join(", ", repair) + ". Подбираю другую стратегию.");
+            AddEvent("Повторные сбои проверок " + string.Join(", ", repair) + ". Подбираю другую стратегию.");
             _ = RunEngineWorkAsync(token => TuneAsync(targets, false, token, repair));
         }
     }
 
-    // Network messages use " · " as a separator; on screen it reads better as plain punctuation.
-    private static string Plain(string text)
+    private void CancelChecks(object sender, RoutedEventArgs e)
     {
-        int first = text.IndexOf(" · ", StringComparison.Ordinal);
-        if (first >= 0) text = text[..first] + ": " + text[(first + 3)..].Replace(" · ", ", ");
-        return text.Replace(" — ", ", ").Replace("—", ",").Replace("  /  ", ", ");
+        if (repairingVideo && engineStop is not null) engineStop.Cancel();
+        else CancelChecks();
     }
-
-    private static string FormatResult(ProbeResult result)
-    {
-        string stage = result.Stage switch
-        {
-            ProbeStage.Adapter => "адаптера",
-            ProbeStage.Dns => "DNS",
-            ProbeStage.Tcp => "TCP",
-            ProbeStage.Proxy => "CONNECT",
-            ProbeStage.Quic => "QUIC",
-            ProbeStage.Tls => "TLS",
-            ProbeStage.Http => "HTTP",
-            ProbeStage.Content => "содержимого",
-            ProbeStage.Transfer => "передачи",
-            _ => ""
-        };
-        string failure = result.Failure switch
-        {
-            Failure.Timeout => "тайм-аут",
-            Failure.Refused => "отказ подключения",
-            Failure.Certificate => "ошибка сертификата",
-            Failure.Unknown => "причину определить не удалось",
-            _ => ""
-        };
-        string outcome = result.Passed ? "работает" : result.Unmeasured ? "не проверено" :
-            $"сбой на этапе {stage}" + (failure.Length == 0 ? "" : $", {failure}");
-        return $"{Plain(result.Scenario)} ({Plain(result.Route)}): {outcome}, {result.Elapsed.TotalMilliseconds:F0} мс\n{Plain(result.Reason)}";
-    }
-
-    private void CancelChecks(object sender, RoutedEventArgs e) => CancelChecks();
     private void CancelChecks()
     {
         var stop = checkStop;
@@ -486,220 +443,27 @@ public partial class MainWindow : Window
         if (stop is not null)
         {
             nextHealthCheck = DateTimeOffset.UtcNow.AddSeconds(30);
-            CheckSummary.Text = "Проверка отменена.";
+            SetPendingCheckSummary("Проверка отменена.");
         }
         RenderState();
     }
 
-    private void ClearResults()
+    private void CancelPowerClickOutsideOrb(object sender, MouseButtonEventArgs e)
     {
-        results = [];
-        manualResults.Clear();
-        ShowManualResult();
-        DiagnosticResults.ItemsSource = null;
-        CheckSummary.Text = "Проверять можно и с выключенным обходом.";
-        RenderState();
-    }
+        if (!Power.IsMouseCaptured || Keyboard.IsKeyDown(Key.Space) ||
+            Power.Template.FindName("OrbHitArea", Power) is not Shapes.Ellipse hitArea ||
+            hitArea.RenderedGeometry.FillContains(e.GetPosition(hitArea))) return;
 
-    private void ExportDiagnostics(object sender, RoutedEventArgs e)
-    {
-        var report = new
-        {
-            SchemaVersion = 1,
-            ExportedAt = DateTimeOffset.UtcNow,
-            DnsMode = "Windows",
-            DirectDefaultPath = routing.Snapshot.HasDirectDefaultPath,
-            Strategy = engine.Current?.Id.Split('~', 2)[0],
-            EngineVersion = engine.Current?.Version,
-            Results = results.Select(result => new
-            {
-                result.Scenario,
-                result.Route,
-                Stage = result.Stage.ToString(),
-                Failure = result.Failure.ToString(),
-                result.Passed,
-                result.Unmeasured,
-                ElapsedMs = result.Elapsed.TotalMilliseconds,
-                result.MeasuredAt,
-                result.Reason
-            }).ToArray(),
-            Manual = new Dictionary<string, string>(manualResults)
-        };
-        var picker = new SaveFileDialog { FileName = "sv-fixer-pc-diagnostics.json", Filter = "JSON (*.json)|*.json" };
-        if (picker.ShowDialog(this) != true) return;
-        try
-        {
-            File.WriteAllText(picker.FileName, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
-            CheckSummary.Text = "Отчёт сохранён.";
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            CheckSummary.Text = $"Отчёт не сохранён: {error.Message}";
-        }
-    }
-
-    // Отчёт для поддержки: обычный текст, собранный приложением и очищенный в SupportReport.
-    // Сверху короткий итог с готовыми выводами, ниже факты, по которым их можно перепроверить.
-    private async Task<string> BuildSupportReportAsync()
-    {
-        var network = routing.Snapshot;
-        bool running = engine.Current is not null;
-        bool dnsApplied = DnsFix.Pending(DnsFix.BackupFile(DataDirectory));
-        string[] hosts = ["www.youtube.com", "tr.rbxcdn.com", "discord.com"];
-
-        // Живые проверки DNS прямо сейчас: системный DNS (что видят браузер и Roblox) и каждый DoH-сервер напрямую.
-        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-        var system = hosts.Select(async host =>
-        {
-            var clock = Stopwatch.StartNew();
-            try
-            {
-                var addresses = await System.Net.Dns.GetHostAddressesAsync(host, budget.Token);
-                int v4 = addresses.Count(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
-                return (host, ok: v4 > 0, text: $"{host}: {(v4 > 0 ? $"есть адрес IPv4 ({v4})" : "нет адреса IPv4")}, {clock.ElapsedMilliseconds} мс");
-            }
-            catch (Exception error) when (error is System.Net.Sockets.SocketException or OperationCanceledException)
-            {
-                string why = error is OperationCanceledException ? "нет ответа за 6 с" : error.Message.TrimEnd('.');
-                return (host, ok: false, text: $"{host}: ошибка, {why}, {clock.ElapsedMilliseconds} мс");
-            }
-        }).ToArray();
-        var doh = DnsForwarder.ProbeAsync("tr.rbxcdn.com", budget.Token);
-        var systemDns = await Task.WhenAll(system);
-        string[] dohLines;
-        try { dohLines = await doh; }
-        catch (OperationCanceledException) { dohLines = ["нет ответа за 6 с"]; }
-
-        var summary = new List<string>();
-        if (!running) summary.Add("Обход выключен. Проверки ниже сделаны без обхода, сбои YouTube, Discord и DNS в этом случае ожидаемы. Сними отчёт при включённом обходе.");
-        if (network.Happ is not null) summary.Add("Включён Happ: трафик идёт через VPN, защищённый DNS не включается.");
-        if (running && profile.RobloxDns && !dnsApplied) summary.Add("Защищённый DNS включён в настройках, но не применён. Причина в журнале (строка «DNS ... не изменён»).");
-        if (!profile.RobloxDns) summary.Add("Защищённый DNS выключен в настройках: адреса сайтов отдаёт DNS провайдера.");
-        var broken = systemDns.Where(item => !item.ok).Select(item => item.host).ToArray();
-        if (broken.Length > 0)
-            summary.Add($"Системный DNS сейчас не даёт адрес: {string.Join(", ", broken)}." +
-                (running && dnsApplied ? " Защищённый DNS при этом применён, смотри раздел «DNS сейчас»." : ""));
-        if (dohLines.All(line => !line.Contains("работает", StringComparison.Ordinal)))
-            summary.Add("Ни один DoH-сервер не ответил: сеть блокирует DNS по HTTPS, защищённый DNS здесь не поможет.");
-        var failed = results.Where(result => !result.Passed && !result.Unmeasured).Select(result => Plain(result.Scenario)).ToArray();
-        summary.Add(failed.Length == 0 ? (!results.Any() ? "Проверки ещё не запускались." : "Все измеренные проверки прошли.")
-            : "Не прошли: " + string.Join("; ", failed) + ".");
-
-        var app = new List<string>
-        {
-            "Версия: " + Installation.CurrentVersion,
-            "Windows: " + RuntimeInformation.OSDescription,
-            "Время отчёта: " + DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.InvariantCulture),
-            "Запущено от администратора: " + (Environment.IsPrivilegedProcess ? "да" : "нет"),
-            "Установлено: " + (Installation.InstalledExe is { } installed ? "да, " + installed : "нет, запуск без установки"),
-            "Запущенный файл: " + (App.PortableLauncher ?? Environment.ProcessPath ?? "-"),
-            "Обход: " + (running ? "включён" : "выключен"),
-            "Стратегия: " + (engine.Current?.Id.Split('~', 2)[0] ?? "-") + ", режим " + ModeName(profile.Mode),
-            "Движок: " + (engine.Current?.Version ?? "-") + (engine.BoundInterfaceIndex is { } bound ? ", привязан к интерфейсу #" + bound : ""),
-            "Сообщение: " + (engineMessage.Length > 0 ? engineMessage : "-"),
-            "Ошибка: " + (engineError ?? "нет")
-        };
-        var net = new List<string>(network.ReportLines())
-        {
-            "Защищённый DNS: " + (!profile.RobloxDns ? "выключен в настройках" :
-                dnsApplied ? "применён (адаптер смотрит на 127.0.0.1)" : running ? "включён, но не применён" : "включится вместе с обходом")
-        };
-        var dns = new List<string> { "Системный DNS (так видят сайты браузер и Roblox):" };
-        dns.AddRange(systemDns.Select(item => "  " + item.text));
-        dns.Add("DoH-серверы напрямую, запрос tr.rbxcdn.com:");
-        dns.AddRange(dohLines.Select(line => "  " + line));
-        var checks = results.Select(result =>
-            $"{Plain(result.Scenario)}: " +
-            (result.Passed ? "прошло" : result.Unmeasured ? "не измерено" : $"СБОЙ на этапе {StageName(result.Stage)} ({ReasonName(result.Failure)})") +
-            (result.Elapsed > TimeSpan.Zero ? $", {result.Elapsed.TotalMilliseconds:0} мс" : "") +
-            $", проверено в {result.MeasuredAt.ToLocalTime():HH:mm:ss}" +
-            $". {Plain(result.Reason)}");
-        var manual = manualResults.Select(pair => Plain(pair.Key) + ": " + pair.Value);
-        var journal = Events.Items.Cast<object>().Select(item => item.ToString() ?? "");
-        return SupportReport.Build(
-        [
-            ("Итог", summary), ("Приложение", app), ("Сеть", net), ("DNS сейчас", dns), ("Проверки", checks),
-            ("Ручные отметки", manual), ("Журнал", journal)
-        ]);
-
-        static string Plain(string text) => text.Replace(" · ", ", ");
-    }
-
-    private static string ModeName(BypassMode mode) => mode switch
-    {
-        BypassMode.Automatic => "автоматический",
-        BypassMode.Standard => "стандартный",
-        BypassMode.Compatibility => "совместимость",
-        BypassMode.Extended => "расширенный",
-        _ => "ручной"
-    };
-
-    private static string StageName(ProbeStage stage) => stage switch
-    {
-        ProbeStage.Adapter => "выбора адаптера",
-        ProbeStage.Dns => "DNS",
-        ProbeStage.Tcp => "TCP-соединения",
-        ProbeStage.Tls => "TLS",
-        ProbeStage.Http => "HTTP",
-        ProbeStage.Content => "проверки содержимого",
-        ProbeStage.Transfer => "загрузки",
-        ProbeStage.Proxy => "прокси",
-        ProbeStage.Quic => "QUIC",
-        _ => stage.ToString()
-    };
-
-    private async void CopyReport(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            Clipboard.SetText(await BuildSupportReportAsync());
-            Dialog.ShowMessage("Вставь его в сообщение разработчику.", "Отчёт скопирован", this);
-        }
-        catch (Exception error) when (error is COMException or ExternalException)
-        {
-            Dialog.ShowMessage(error.Message + " Нажми «Сохранить» и отправь файл.", "Не получилось скопировать", this);
-        }
-    }
-
-    private async void SaveReport(object sender, RoutedEventArgs e)
-    {
-        var picker = new SaveFileDialog { FileName = "SV-FIXER-PC-report.txt", Filter = "Текст (*.txt)|*.txt" };
-        if (picker.ShowDialog(this) != true) return;
-        try
-        {
-            string report = await BuildSupportReportAsync();
-            File.WriteAllText(picker.FileName, report, new System.Text.UTF8Encoding(false));
-            Dialog.ShowMessage("Это обычный текстовый файл, личные данные скрыты.", "Отчёт сохранён", this);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            Dialog.ShowMessage(error.Message, "Отчёт не сохранён", this);
-        }
-    }
-
-    private void ShowManualResult(object sender, SelectionChangedEventArgs e) => ShowManualResult();
-
-    private void ShowManualResult()
-    {
-        if (ManualChoice.SelectedItem is not ManualScenario scenario) return;
-        ManualInstructions.Text = scenario.Instructions;
-        ManualStatus.Text = manualResults.GetValueOrDefault(scenario.Name, "Не проверено");
-    }
-
-    private void SaveManualResult(object sender, RoutedEventArgs e)
-    {
-        if (ManualChoice.SelectedItem is not ManualScenario scenario) return;
-        string outcome = $"{((Button)sender).Content}, отмечено в {DateTime.Now:HH:mm}";
-        manualResults[scenario.Name] = outcome;
-        ShowManualResult();
-        RenderState();
-        AddEvent($"{scenario.Name}: {outcome}");
+        // ButtonBase checks its rectangular bounds after capturing the mouse.
+        e.Handled = true;
+        Power.ReleaseMouseCapture();
     }
 
     private async void ToggleEngine(object sender, RoutedEventArgs e)
     {
         if (engine.Current is not null || recovery.Strategy is not null)
         {
+            intentionalStop = true;
             recovery.Reset();
             await RunEngineWorkAsync(async _ =>
             {
@@ -712,13 +476,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        intentionalStop = false;
         await RunEngineWorkAsync(async token =>
         {
-            var exceptions = BypassProfiles.ParseExceptions(DomainExceptions.Text);
-            profile = profile with { Mode = BypassMode.Automatic, Targets = Targets, DomainExceptions = exceptions };
+            profile = profile with { Mode = BypassMode.Automatic, Targets = Targets };
             profiles.Save(profile);
             recovery.Reset();
-            await StartEngineAsync(BypassProfiles.WithExceptions(PreferredStrategy(), exceptions).Id, token);
+            await StartEngineAsync(BypassProfiles.WithExceptions(PreferredStrategy(), profile.DomainExceptions ?? []).Id, token);
         });
     }
 
@@ -729,76 +493,102 @@ public partial class MainWindow : Window
         var choices = BypassProfiles.For(Targets);
         var adapter = routing.Snapshot.Direct;
         string? saved = adapter is null ? null : profile.Strategies?.GetValueOrDefault(NetworkProfile.StrategyKey(adapter, Targets));
-        return choices.FirstOrDefault(item => item.Id == BypassProfiles.Find(saved)?.Id) ??
+        var preferred = BypassProfiles.Find(saved?.Split('~', 2)[0]);
+        return preferred?.Targets == Targets ? preferred :
             choices.FirstOrDefault(item => item.Family == "fake-split") ?? choices[0];
     }
 
     private async Task StartEngineAsync(string strategy, CancellationToken token)
     {
+        AddEvent($"[Обход] Запрошен запуск стратегии {strategy}; DNS: {profile.RobloxDns}; режим: {ModeName(profile.Mode)}.");
         await engine.StartAsync(strategy, token);
         recovery.Started();
         engineMessage = "Движок запущен.";
-        if (profile.RobloxDns && routing.Snapshot is { Direct: not null, Happ: null }) await ApplyRobloxDnsAsync(token);
-        if (profile.RuDirect && routing.Snapshot.Happ is not null) await ApplyRuRoutesAsync(token);
+        if (profile.RobloxDns) await ApplyRobloxDnsAsync(token);
+        await ApplyRuRoutesAsync(token);
+        if (engine.Current is null && engine.LastExit is { Unexpected: true } exit && !token.IsCancellationRequested)
+        {
+            engineError = engineMessage = Plain(exit.Reason);
+            recovery.ScheduleAfterExit(strategy);
+        }
     }
 
-    // Банки и МТС не пускают заграничные адреса: пока Happ включён, российские сети идут мимо туннеля.
     private async Task ApplyRuRoutesAsync(CancellationToken token)
     {
+        var current = routing.Snapshot;
+        if (closing || applyingRuRoutes || !profile.RuDirect || !RuRoutes.Needed(current) || engine.Current is null) return;
+        applyingRuRoutes = true;
+        ruRoutePath = current.PathSignature;
+        var now = DateTimeOffset.UtcNow;
+        nextRuRouteRefresh = now.AddMinutes(2);
         try
         {
-            if (!await RuRoutes.EnsureListAsync(DataDirectory, token))
+            if (current.Happ is not null && now >= nextRuListRefresh)
             {
-                AddEvent("Список сетей России не скачался, маршруты не добавлены.");
-                return;
+                nextRuListRefresh = now.AddMinutes(30);
+                await RuRoutes.EnsureListAsync(DataDirectory, token);
             }
-            await engine.ApplyRuRoutesAsync(token);
-            AddEvent("Российские сайты идут напрямую, мимо VPN. При выключении обхода маршруты уберу.");
+            if (!closing && profile.RuDirect && RuRoutes.Needed(routing.Snapshot) && engine.Current is not null)
+                await engine.ApplyRuRoutesAsync(profile.RuDirectDomains, token);
         }
-        // Маршруты нужны только как бонус: что бы ни случилось, сам обход продолжает работать.
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            AddEvent("Российские сайты напрямую: не включено. " + error.Message);
+            AddFailure("Обновление маршрутов российских сайтов", error);
         }
+        finally
+        {
+            applyingRuRoutes = false;
+            ApplyPendingRuRoutes();
+        }
+    }
+
+    private void ApplyPendingRuRoutes()
+    {
+        if (nextRuRouteRefresh == default && engineStop is null) _ = ApplyRuRoutesAsync(CancellationToken.None);
     }
 
     private async Task RemoveRuRoutesAsync()
     {
+        ruRoutePath = null;
         try { await engine.RemoveRuRoutesAsync(); }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            Trace.WriteLine($"Маршруты России не убраны: {error.Message}");
+            AddFailure("Восстановление маршрутов", error);
         }
     }
 
     private async void ToggleRuDirect(object sender, RoutedEventArgs e)
     {
         bool enabled = RuDirectSwitch.IsChecked == true;
-        profile = profile with { RuDirect = enabled };
-        try { profiles.Save(profile); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AddEvent("Настройка не сохранена: " + error.Message); }
+        var updated = profile with { RuDirect = enabled };
+        try { profiles.Save(updated); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            RuDirectSwitch.IsChecked = profile.RuDirect;
+            AddEvent("Настройка не сохранена: " + error.Message);
+            return;
+        }
+        profile = updated;
         if (engine.Current is null) return;
         RuDirectSwitch.IsEnabled = false;
         try
         {
-            if (enabled && routing.Snapshot.Happ is not null) await ApplyRuRoutesAsync(CancellationToken.None);
+            if (enabled && RuRoutes.Needed(routing.Snapshot)) await ApplyRuRoutesAsync(CancellationToken.None);
             else await RemoveRuRoutesAsync();
         }
         finally { RuDirectSwitch.IsEnabled = true; }
     }
 
-    // Roblox images come from rbxcdn.com, which the provider's DNS often breaks; public DNS fixes them while the bypass runs.
     private async Task ApplyRobloxDnsAsync(CancellationToken token)
     {
         try
         {
             await engine.ApplyDnsFixAsync(token);
-            AddEvent("Защищённый DNS включён: YouTube и картинки Roblox больше не зависят от DNS провайдера. При выключении верну твой DNS.");
         }
         // DNS is a bonus: whatever goes wrong here, the bypass itself keeps running.
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            AddEvent("DNS для картинок Roblox не изменён. " + error.Message);
+            AddFailure("Настройка защищённого DNS", error);
         }
     }
 
@@ -807,13 +597,11 @@ public partial class MainWindow : Window
         // A failed restore must never keep the bypass from stopping.
         try
         {
-            bool applied = DnsFix.Pending(DnsFix.BackupFile(DataDirectory));
             await engine.RestoreDnsFixAsync();
-            if (applied) AddEvent("Защищённый DNS выключен, вернул DNS провайдера.");
         }
         catch (Exception error)
         {
-            AddEvent("Не получилось вернуть DNS. " + error.Message);
+            AddFailure("Восстановление DNS", error);
         }
     }
 
@@ -834,9 +622,8 @@ public partial class MainWindow : Window
     }
 
     private async Task TuneAsync(BypassTargets targets, bool extended, CancellationToken token,
-        IReadOnlySet<string>? repair = null)
+        IReadOnlySet<string>? repair = null, Uri? watch = null)
     {
-        Uri? watch = repair is null && targets.HasFlag(BypassTargets.YouTube) ? WatchUrl() : null;
         routing.Refresh();
         var adapter = routing.Snapshot.Direct;
         string? key = adapter is null ? null : NetworkProfile.StrategyKey(adapter, targets);
@@ -863,37 +650,59 @@ public partial class MainWindow : Window
         AddEvent(result.Explanation);
     }
 
-    private Task RunEngineWorkAsync(Func<CancellationToken, Task> work, Action? failed = null)
+    private Task RunEngineWorkAsync(Func<CancellationToken, Task> work, Action? failed = null, Uri? recheckVideo = null)
     {
         if (engineStop is not null || closing) return Task.CompletedTask;
         CancelChecks();
         ClearResults();
         bypassHealth.ResetSamples();
         var stop = new CancellationTokenSource();
+        string operation = Guid.NewGuid().ToString("N")[..6];
+        Volatile.Write(ref engineOperation, operation);
+        var duration = Stopwatch.StartNew();
+        AddEvent($"[Обход {operation}] Начало операции; текущая стратегия: {engine.Current?.Id ?? "нет"}.");
         engineStop = stop;
         engineError = null;
         engineMessage = "Работаю с движком…";
+        if (recheckVideo is not null)
+        {
+            VideoRepairStatus.Visibility = Visibility.Visible;
+            SetStatusText(VideoRepairStatus, "Проверяю загрузку фрагмента видео по TCP и подбираю стратегию…");
+        }
         RenderState();
         engineWork = ExecuteAsync();
         return engineWork;
 
         async Task ExecuteAsync()
         {
-            try { await work(stop.Token); }
-            catch (OperationCanceledException) { engineMessage = "Операция отменена."; }
+            try
+            {
+                await work(stop.Token);
+                AddEvent($"[Обход {operation}] Операция завершена за {duration.ElapsedMilliseconds} мс; стратегия: {engine.Current?.Id ?? "нет"}.");
+            }
+            catch (OperationCanceledException)
+            {
+                engineMessage = "Операция отменена.";
+                AddEvent($"[Обход {operation}] Отмена после {duration.ElapsedMilliseconds} мс.");
+            }
             catch (Exception error)
             {
                 engineError = engineMessage = Plain(error.Message);
-                AddEvent(error.Message);
+                AddFailure($"Обход {operation}, {duration.ElapsedMilliseconds} мс", error);
                 failed?.Invoke();
             }
             finally
             {
                 stop.Dispose();
                 engineStop = null;
+                ApplyPendingRuRoutes();
+                Volatile.Write(ref engineOperation, null);
                 if (!closing) ShowNetwork();
                 RenderState();
-                if (engine.Current is not null || probeRequested) BeginDiagnostics(background: true);
+                if (recheckVideo is not null)
+                    SetStatusText(VideoRepairStatus, $"Последний подбор для видео в {DateTime.Now:HH:mm}. {engineMessage}");
+                if (engine.Current is not null || probeRequested)
+                    BeginDiagnostics(background: recheckVideo is null, video: recheckVideo);
             }
         }
     }
@@ -904,44 +713,159 @@ public partial class MainWindow : Window
         engineStop?.Cancel();
     }
 
-    private void OnEngineExit(string strategy, int code) => Dispatcher.BeginInvoke(() =>
+    private void OnEngineExit(EngineExit exit) => Dispatcher.BeginInvoke(() =>
     {
-        if (closing || engineStop is not null || engine.Current is not null) return;
-        recovery.ScheduleAfterExit(strategy);
-        engineMessage = $"Движок остановился с кодом {code}. " + (recovery.Strategy is null ?
-            "Перезапуски закончились, включи обход ещё раз." : "Сейчас перезапущу.");
+        if (closing || intentionalStop || engine.Current is not null) return;
+        engineError = Plain(exit.Reason);
+        if (engineStop is not null) return;
+        recovery.ScheduleAfterExit(exit.Strategy);
+        engineMessage = engineError + " " + (recovery.Strategy is null ?
+            "Перезапуски закончились, включи обход ещё раз." : "Ожидаю перезапуска.");
         AddEvent(engineMessage);
         RefreshNetworkState(recheck: true);
         RenderState();
     });
 
-    private void ShowInfo(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
+    public const string AuthorTelegramUrl = "https://t.me/sanyavibecoder";
 
-    // Author channel and donation page open in the default browser (or Telegram for t.me).
+    // External links open in the default handler.
     private void OpenLink(object sender, RoutedEventArgs e)
     {
         try { Process.Start(new ProcessStartInfo((string)((Button)sender).Tag) { UseShellExecute = true }); }
         catch (Win32Exception error) { AddEvent("Ссылка не открылась: " + error.Message); }
     }
 
-    private void QueueEvent(string message) => Dispatcher.BeginInvoke(() => { if (!closing) AddEvent(message); });
-
-    private void AddEvent(string message)
+    private async void ClearEngineCache(object sender, RoutedEventArgs e)
     {
-        if (Events.Items.Count >= 200) Events.Items.RemoveAt(Events.Items.Count - 1);
-        Events.Items.Insert(0, $"{DateTime.Now:HH:mm:ss}   {Plain(message)}");
+        const string title = "Очистить кэш движка";
+        if (closing || !CanClear()) return;
+        if (!Dialog.Ask("Удалить подготовленные файлы движка? При следующем включении пакет будет создан заново.",
+            title, this)) return;
+        // The confirmation pumps dispatcher events, including automatic recovery.
+        if (closing || !CanClear()) return;
+
+        ClearEngineCacheButton.IsEnabled = false;
+        try
+        {
+            await RunEngineWorkAsync(async token =>
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(60));
+                await Task.Run(() => EngineBroker.ClearEngineCacheAsync(App.EngineLauncher, App.PortableLauncher is not null,
+                    QueueEvent, timeout.Token));
+                engineMessage = "Кэш движка очищен.";
+                if (!closing) Dialog.ShowMessage("Кэш очищен. Пакет будет создан при следующем включении обхода.", title, this);
+            }, () =>
+            {
+                if (!closing) Dialog.ShowMessage(engineError ?? "Не удалось очистить кэш движка.", title, this);
+            });
+        }
+        finally { ClearEngineCacheButton.IsEnabled = true; }
+
+        bool CanClear()
+        {
+            if (engine.Current is null && engineStop is null && recovery.Strategy is null) return true;
+            Dialog.ShowMessage("Выключи обход или дождись завершения текущей операции.", title, this);
+            return false;
+        }
     }
 
-    private void ClearEvents(object sender, RoutedEventArgs e) => Events.Items.Clear();
-
-    private void ShowPage(object sender, RoutedEventArgs e) => SelectPage(((Button)sender).Tag switch
+    private void ShowPage(object sender, RoutedEventArgs e)
     {
-        "Services" => ServicesPage,
-        "Diagnostics" => DiagnosticsPage,
-        "Journal" => JournalPage,
-        "Games" => GamesPage,
-        _ => HomePage
-    });
+        var link = (Button)sender;
+        (FrameworkElement Page, Button Back)? destination = link.Tag switch
+        {
+            "Services" => (ServicesPage, SettingsBackButton),
+            "RuDirectDomains" => (RuDirectDomainsPage, RuDirectDomainsBackButton),
+            "Domains" => (DomainsPage, DomainsBackButton),
+            "Diagnostics" => (DiagnosticsPage, DiagnosticsBackButton),
+            "Journal" => (JournalPage, JournalBackButton),
+            "Support" => (SupportPage, SupportBackButton),
+            "Updates" => (UpdatesPage, UpdatesBackButton),
+            "About" => (AboutPage, AboutBackButton),
+            "Games" => (GamesPage, GamesBackButton),
+            _ => null
+        };
+        if (destination is not { } target || target.Page == currentPage) return;
+        if (target.Page == GamesPage && GetRobloxProfile() is null) return;
+        pageHistory.Push((currentPage, link));
+        SelectPage(target.Page);
+        target.Back.Focus();
+    }
+
+    private void BackClick(object sender, RoutedEventArgs e) => GoBack();
+
+    private bool GoBack()
+    {
+        if (currentPage == DomainsPage && !TryCommitDomainExceptions()) return true;
+        if (!pageHistory.TryPop(out var previous)) return false;
+        SelectPage(previous.Page);
+        if (!previous.Focus.Focus() && previous.Page == HomePage) HomeSettingsButton.Focus();
+        return true;
+    }
+
+    private bool TryCommitDomainExceptions()
+    {
+        try
+        {
+            var domains = BypassProfiles.ParseExceptions(DomainExceptions.Text);
+            if (!domains.SequenceEqual(profile.DomainExceptions ?? []))
+            {
+                var updated = profile with { DomainExceptions = domains };
+                profiles.Save(updated);
+                profile = updated;
+            }
+            DomainExceptions.Text = string.Join(Environment.NewLine, domains);
+            DomainsSaveFailure.Visibility = Visibility.Collapsed;
+            return true;
+        }
+        catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException)
+        {
+            DomainsSaveFailure.Visibility = Visibility.Visible;
+            SetStatusText(DomainsSaveStatus, error is FormatException ? error.Message : "Не удалось сохранить список доменов. Попробуй ещё раз.");
+            DomainExceptions.Focus();
+            return false;
+        }
+    }
+
+    private void RuDirectDomainsChanged(object sender, TextChangedEventArgs e)
+    {
+        if (RuDirectSaveStatus is not null) RuDirectSaveStatus.Visibility = Visibility.Collapsed;
+    }
+
+    private void SaveRuDirectDomains(object sender, RoutedEventArgs e)
+    {
+        string message;
+        try
+        {
+            var domains = RuRoutes.ParseDomains(RuDirectDomainsInput.Text);
+            if (!domains.SequenceEqual(profile.RuDirectDomains))
+            {
+                var updated = profile with { RuDirectDomains = domains };
+                profiles.Save(updated);
+                profile = updated;
+                nextRuRouteRefresh = default;
+                ApplyPendingRuRoutes();
+            }
+            RuDirectDomainsInput.Text = string.Join(Environment.NewLine, domains);
+            RuDirectSaveStatus.ClearValue(TextBlock.ForegroundProperty);
+            message = "Список сохранён.";
+        }
+        catch (Exception error) when (error is FormatException or IOException or UnauthorizedAccessException)
+        {
+            RuDirectSaveStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xA1, 0xA1));
+            message = error is FormatException ? error.Message : "Не удалось сохранить список доменов. Попробуй ещё раз.";
+            RuDirectDomainsInput.Focus();
+        }
+        RuDirectSaveStatus.Visibility = Visibility.Visible;
+        SetStatusText(RuDirectSaveStatus, message);
+    }
+
+    private void DiscardDomainChanges(object sender, RoutedEventArgs e)
+    {
+        DomainExceptions.Text = string.Join(Environment.NewLine, profile.DomainExceptions ?? []);
+        GoBack();
+    }
 
     private CancellationTokenSource? gameSearch;
 
@@ -950,107 +874,173 @@ public partial class MainWindow : Window
         if (e.Key == Key.Enter) SearchGames(sender, e);
     }
 
-    // Игры появляются по мере ввода: после паузы 400 мс берём лучшую подсказку Roblox ("mur" -> "murder mystery 2")
-    // и ищем по ней, поэтому популярная игра оказывается первой. Пауза бережёт лимит запросов Roblox.
+    // Пауза 400 мс бережёт лимит запросов Roblox. Подсказка может найти игру по началу названия.
     private async void GameQueryChanged(object sender, TextChangedEventArgs e)
     {
+        if (!initialized || closing) return;
+        GameResults.ItemsSource = null;
+        await RunGameSearchAsync(GameQuery.Text.Trim(), useSuggestion: true);
+    }
+
+    private async void SearchGames(object sender, RoutedEventArgs e) =>
+        await RunGameSearchAsync(GameQuery.Text.Trim(), useSuggestion: false);
+
+    private async Task RunGameSearchAsync(string query, bool useSuggestion)
+    {
+        if (closing) return;
         gameSearch?.Cancel();
-        var stop = gameSearch = new CancellationTokenSource();
-        string typed = GameQuery.Text.Trim();
-        if (typed.Length < 2) { GameSearchButton.IsEnabled = true; return; }
-        try
+        gameSearch = null;
+        GameSearchButton.IsEnabled = true;
+        if (query.Length == 0)
         {
-            await Task.Delay(400, stop.Token);
-            string query = typed;
-            try
-            {
-                var suggestions = await RobloxGames.SuggestAsync(typed, stop.Token);
-                if (suggestions.FirstOrDefault(item => item.StartsWith(typed, StringComparison.OrdinalIgnoreCase)) is { } best)
-                    query = best;
-            }
-            catch (Exception error) when (error is HttpRequestException or JsonException) { }
-            await RunGameSearchAsync(query, stop);
+            GameStatus.Text = "Введи название игры.";
+            return;
         }
-        catch (OperationCanceledException) { }
-    }
+        if (useSuggestion && query.Length == 1)
+        {
+            GameStatus.Text = "Введи ещё один символ или нажми «Найти».";
+            return;
+        }
 
-    private async void SearchGames(object sender, RoutedEventArgs e)
-    {
-        string query = GameQuery.Text.Trim();
-        if (query.Length == 0) { GameStatus.Text = "Введи название игры."; return; }
-        gameSearch?.Cancel();
-        var stop = gameSearch = new CancellationTokenSource();
-        await RunGameSearchAsync(query, stop);
-    }
-
-    private async Task RunGameSearchAsync(string query, CancellationTokenSource stop)
-    {
-        GameSearchButton.IsEnabled = false;
+        using var stop = gameSearch = new CancellationTokenSource();
+        var token = stop.Token;
         GameStatus.Text = "Ищу…";
         try
         {
-            var found = await RobloxGames.SearchAsync(query, stop.Token);
-            if (stop.IsCancellationRequested) return;
+            IReadOnlyList<RobloxGame> found = [];
+            if (useSuggestion)
+            {
+                await Task.Delay(400, token);
+                try
+                {
+                    var suggestions = await RobloxGames.SuggestAsync(query, token);
+                    token.ThrowIfCancellationRequested();
+                    var best = suggestions.FirstOrDefault(item => item.StartsWith(query, StringComparison.OrdinalIgnoreCase));
+                    if (best is not null && !string.Equals(best, query, StringComparison.OrdinalIgnoreCase))
+                    {
+                        GameSearchButton.IsEnabled = false;
+                        found = await RobloxGames.SearchAsync(best, token);
+                    }
+                }
+                catch (Exception error) when (!token.IsCancellationRequested &&
+                    error is (HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)) { }
+            }
+
+            token.ThrowIfCancellationRequested();
+            if (found.Count == 0)
+            {
+                GameSearchButton.IsEnabled = false;
+                found = await RobloxGames.SearchAsync(query, token);
+            }
+            token.ThrowIfCancellationRequested();
             GameResults.ItemsSource = found;
             GameStatus.Text = found.Count == 0 ? "Ничего не нашлось. Попробуй другое название." : $"Найдено: {found.Count}";
-            _ = LoadIconsAsync(found, stop.Token);
-            _ = LoadPingsAsync(found, stop.Token);
+            GameSearchButton.IsEnabled = true;
+            await LoadIconsAsync(found, token);
         }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
         {
-            if (stop.IsCancellationRequested) return;
+            if (token.IsCancellationRequested) return;
             GameResults.ItemsSource = null;
             GameStatus.Text = "Поиск не сработал. Включи обход и проверь интернет.";
-            AddEvent("Поиск игр Roblox: " + error.Message);
+            AddFailure("Поиск игр Roblox", error);
         }
-        finally { if (gameSearch == stop) GameSearchButton.IsEnabled = true; }
+        finally
+        {
+            if (gameSearch == stop)
+            {
+                gameSearch = null;
+                GameSearchButton.IsEnabled = true;
+            }
+        }
     }
 
     private static async Task LoadIconsAsync(IReadOnlyList<RobloxGame> games, CancellationToken token)
     {
+        IReadOnlyDictionary<long, Uri> icons;
         try
         {
-            var icons = await RobloxGames.IconsAsync(games.Select(game => game.UniverseId), token).ConfigureAwait(true);
-            foreach (var game in games)
-            {
-                if (!icons.TryGetValue(game.UniverseId, out var uri)) continue;
-                var image = new BitmapImage();
-                image.BeginInit();
-                image.UriSource = uri;
-                image.DecodePixelWidth = 96;
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.EndInit();
-                game.Icon = image;
-            }
+            icons = await RobloxGames.IconsAsync(games.Select(game => game.UniverseId), token);
         }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException) { }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
+        {
+            return;
+        }
+
+        await Task.WhenAll(games.Select(LoadIconAsync));
+
+        async Task LoadIconAsync(RobloxGame game)
+        {
+            if (token.IsCancellationRequested || !icons.TryGetValue(game.UniverseId, out var uri)) return;
+            try
+            {
+                var image = await RobloxGames.LoadIconAsync(uri, token);
+                if (!token.IsCancellationRequested) game.Icon = image;
+            }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException or
+                FormatException or NotSupportedException or InvalidOperationException or ArgumentException or COMException) { }
+        }
     }
 
-    // Пинг для первых трёх игр по очереди: Roblox быстро отвечает 429 на частые запросы списка серверов.
-    private static async Task LoadPingsAsync(IReadOnlyList<RobloxGame> games, CancellationToken token)
+    private RobloxBrowserProfile? GetRobloxProfile()
     {
-        foreach (var game in games.Take(3))
-        {
-            try { game.Ping = await RobloxGames.TypicalPingAsync(game.PlaceId, token).ConfigureAwait(true); }
-            catch (OperationCanceledException) { return; } // начали новый поиск
-            catch (Exception error) when (error is HttpRequestException or JsonException) { return; }
-        }
+        var profiles = RobloxExtension.FindProfiles();
+        var (saved, isCurrent) = RobloxExtension.ReadSetup();
+        var profile = isCurrent && RobloxExtension.IsPrepared ? profiles.FirstOrDefault(profile => profile.Key == saved) : null;
+        return profile ?? ShowRobloxSetup(profiles, saved);
+    }
+
+    private void ConfigureRobloxExtension(object sender, RoutedEventArgs e) =>
+        ShowRobloxSetup(RobloxExtension.FindProfiles(), RobloxExtension.ReadSetup().ProfileKey);
+
+    private RobloxBrowserProfile? ShowRobloxSetup(IReadOnlyList<RobloxBrowserProfile> profiles, string? preferred)
+    {
+        var setup = new RobloxExtensionWindow(profiles, preferred) { Owner = this };
+        if (setup.ShowDialog() != true) return null;
+        GameBrowserHelp.Visibility = Visibility.Collapsed;
+        return setup.SelectedProfile;
     }
 
     private void PlayGame(object sender, RoutedEventArgs e)
     {
-        if (((Button)sender).Tag is not long placeId) return;
-        try { RobloxGames.Launch(placeId); }
+        if (((Button)sender).Tag is not RobloxGame game || closing || GetRobloxProfile() is not { } profile) return;
+        string address = RobloxExtension.GameAddress(game.PlaceId);
+        CopyGameLinkButton.Tag = address;
+        GameBrowserHelp.Visibility = Visibility.Visible;
+        try
+        {
+            profile.Open(address);
+            SetStatusText(GameBrowserStatus,
+                $"Игра открывается в профиле «{profile.DisplayName}». Если панели SV FIXER PC нет, проверь расширение в этом профиле.");
+        }
         catch (Win32Exception error)
         {
-            Dialog.ShowMessage(error.Message, "Roblox Player не открылся", this);
+            AddEvent($"[Ошибка: Запуск браузера для Roblox] Windows {error.NativeErrorCode}");
+            SetStatusText(GameBrowserStatus,
+                $"Не удалось открыть {profile.BrowserName}. Скопируй ссылку и открой её в профиле с расширением.");
+        }
+    }
+
+    private void CopyGameLink(object sender, RoutedEventArgs e)
+    {
+        if (CopyGameLinkButton.Tag is not string address) return;
+        try
+        {
+            Clipboard.SetText(address);
+            SetStatusText(GameBrowserStatus, "Ссылка скопирована. Вставь её в адресную строку профиля с расширением.");
+        }
+        catch (ExternalException)
+        {
+            SetStatusText(GameBrowserStatus, "Не удалось скопировать ссылку. Попробуй ещё раз.");
         }
     }
 
     private void SelectPage(FrameworkElement page)
     {
+        currentPage = page;
         HomePage.Visibility = page == HomePage ? Visibility.Visible : Visibility.Hidden;
-        foreach (var section in new FrameworkElement[] { ServicesPage, DiagnosticsPage, JournalPage, GamesPage })
+        foreach (var section in new FrameworkElement[]
+                 { ServicesPage, RuDirectDomainsPage, DomainsPage, DiagnosticsPage, JournalPage, SupportPage, UpdatesPage, AboutPage, GamesPage })
             section.Visibility = section == page ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -1098,13 +1088,19 @@ public partial class MainWindow : Window
         }
     }
 
-    // A service counts as fixed while the bypass runs and no measured check for it has failed.
+    // YouTube's video tile requires a successful browser playback check.
     private void ShowServices(bool running)
     {
         foreach (var service in services)
         {
-            bool works = running && !results.Any(result => !result.Unmeasured && !result.Passed &&
-                result.Scenario.StartsWith(service.Name, StringComparison.Ordinal));
+            bool works = running && (service.Name switch
+            {
+                "YouTube" => Passed(Diagnostics.YouTubeSite) &&
+                    manualResults.GetValueOrDefault(YouTubePlayback)?.Passed == true,
+                "Discord" => Passed(Diagnostics.DiscordGateway),
+                "Roblox" => Passed(Diagnostics.RobloxSite) && Passed(Diagnostics.RobloxApi) && Passed(Diagnostics.RobloxAssets),
+                _ => false
+            }) && !results.Any(result => !result.Unmeasured && !result.Passed && ServiceOf(result.Scenario) == service.Name);
             if (service.Fixed == works) continue;
             service.Fixed = works;
             service.Paint.Color = works ? service.Brand : Broken;
@@ -1112,6 +1108,8 @@ public partial class MainWindow : Window
             service.Cut.ScaleX = scale;
             service.Cut.ScaleY = scale;
         }
+
+        bool Passed(string scenario) => results.Any(result => result.Scenario == scenario && result.Passed);
     }
 
     private void ApplyLook(Look next)
@@ -1245,16 +1243,6 @@ public partial class MainWindow : Window
         Close();
     }
 
-    // WindowStyle=None loses the Windows 11 rounded corners; ask DWM for them back.
-    private void RoundCorners()
-    {
-        int preference = 2; // DWMWCP_ROUND
-        _ = DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 33, ref preference, sizeof(int));
-    }
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
-
     protected override async void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
@@ -1272,12 +1260,15 @@ public partial class MainWindow : Window
             return;
         }
         if (closing) return;
+        AddEvent("[Выход] Завершаю сеанс: останавливаю движок и возвращаю настройки DNS.");
         closing = true;
         networkTimer.Stop();
         updateTimer.Stop();
+        updateOperation?.Cancel();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
         CancelChecks();
+        gameSearch?.Cancel();
         engineStop?.Cancel();
         try
         {
@@ -1288,24 +1279,24 @@ public partial class MainWindow : Window
         }
         catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException)
         {
-            Trace.WriteLine($"Ошибка завершения SV FIXER PC: {error.Message}");
+            AddFailure("Завершение приложения", error);
         }
         finally
         {
+            AddEvent("[Выход] Обработка завершения окончена.");
             tray.Dispose();
             canClose = true;
             // The engine is stopped by now, so the updated launcher can take over WinDivert.
             if (restartWith is not null)
             {
                 try { Process.Start(new ProcessStartInfo(restartWith) { UseShellExecute = true }); }
-                catch (Win32Exception error) { Trace.WriteLine($"Перезапуск после обновления: {error.Message}"); }
+                catch (Win32Exception error) { AddFailure("Перезапуск после обновления", error); }
             }
             await Dispatcher.InvokeAsync(Close, DispatcherPriority.Background);
         }
     }
 
     private enum Look { Off, Busy, On, Warning, Error }
-    private sealed record ManualScenario(string Name, string Instructions);
 
     private sealed class ServiceTile(string name, Color brand, SolidColorBrush paint, ScaleTransform pop, ScaleTransform cut)
     {

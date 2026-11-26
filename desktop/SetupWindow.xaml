@@ -78,31 +78,32 @@
 
    <StackPanel Grid.Row="1" Margin="28,8,28,28">
     <TextBlock HorizontalAlignment="Center" Style="{StaticResource Title}" Text="Установка"/>
-    <TextBlock Margin="0,10,0,0" TextAlignment="Center" Style="{StaticResource Caption}" FontSize="13" LineHeight="20"
-     Text="Один клик, и всё готово к работе."/>
+    <TextBlock x:Name="SetupCaption" Margin="0,10,0,0" TextAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Caption}" FontSize="13" LineHeight="20"
+     Text="Выбери папку для программы и нужные ярлыки."/>
 
     <Grid Margin="0,22,0,0">
      <StackPanel x:Name="FormPanel">
+      <Button x:Name="RemoveButton" Style="{StaticResource Go}" Content="Удалить старую версию"
+       Visibility="Collapsed" Click="RemoveClick"/>
       <Border x:Name="OptionsCard" Style="{StaticResource Card}" Margin="0,0,0,18" Padding="20,18" Visibility="Collapsed">
        <StackPanel>
-        <TextBlock Text="Папка" Margin="0,0,0,8" Style="{StaticResource Caption}"/>
+        <TextBlock x:Name="PathLabel" Text="Папка установки" Margin="0,0,0,8" Style="{StaticResource Caption}"/>
         <Grid>
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-         <TextBox x:Name="PathBox" FontSize="13" VerticalContentAlignment="Center" TextChanged="PathChanged"/>
-         <Button x:Name="BrowseButton" Grid.Column="1" Content="Обзор…" Margin="8,0,0,0" Padding="16,0" Click="BrowseClick"/>
+         <TextBox x:Name="PathBox" FontSize="13" VerticalContentAlignment="Center" TextChanged="PathChanged"
+          AutomationProperties.LabeledBy="{Binding ElementName=PathLabel}"/>
+         <Button x:Name="BrowseButton" Grid.Column="1" Content="Выбрать…" Margin="8,0,0,0" Padding="16,0" Click="BrowseClick"/>
         </Grid>
-        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-         <Button x:Name="DesktopFolderButton" Style="{StaticResource Small}" Content="На рабочий стол" Click="DesktopFolderClick"/>
-         <Button x:Name="DefaultFolderButton" Style="{StaticResource Small}" Content="По умолчанию" Margin="8,0,0,0" Click="DefaultFolderClick"/>
-        </StackPanel>
-        <TextBlock Margin="0,12,0,0" Style="{StaticResource Caption}" Foreground="{StaticResource TextMuted}"
+        <Button x:Name="DefaultFolderButton" Style="{StaticResource Small}" Content="По умолчанию"
+         HorizontalAlignment="Left" Margin="0,10,0,0" Click="DefaultFolderClick"/>
+        <TextBlock Margin="0,12,0,0" Style="{StaticResource Caption}" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"
          Text="Внутри папки SV-FIXER-PC будут программа и подпапка data с настройками."/>
-        <CheckBox x:Name="DesktopBox" Style="{StaticResource MonoCheck}" Content="Ярлык на рабочем столе" IsChecked="True" Margin="0,18,0,0"/>
-        <CheckBox x:Name="StartBox" Style="{StaticResource MonoCheck}" Content="Ярлык в меню «Пуск»" IsChecked="True" Margin="0,12,0,0"/>
+        <CheckBox x:Name="DesktopBox" Style="{StaticResource MonoCheck}" Content="Создать ярлык на рабочем столе" IsChecked="True" Margin="0,18,0,0"/>
+        <CheckBox x:Name="StartBox" Style="{StaticResource MonoCheck}" Content="Создать ярлык в меню «Пуск»" IsChecked="True" Margin="0,12,0,0"/>
        </StackPanel>
       </Border>
       <Button x:Name="InstallButton" Style="{StaticResource Go}" Content="Установить" IsDefault="True" Click="InstallClick"/>
-      <TextBlock x:Name="ErrorText" Margin="0,12,0,0" TextAlignment="Center" Style="{StaticResource Caption}" Foreground="#F87171" Visibility="Collapsed"/>
+      <TextBlock x:Name="ErrorText" Margin="0,12,0,0" TextAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Caption}" Foreground="#F87171" Visibility="Collapsed"/>
       <Button x:Name="OptionsButton" Style="{StaticResource LinkButton}" Content="Параметры" Margin="0,6,0,0" HorizontalAlignment="Center" Click="OptionsClick"/>
      </StackPanel>
      <Border x:Name="ProgressPanel" Style="{StaticResource Card}" Margin="0" Visibility="Collapsed" VerticalAlignment="Center">

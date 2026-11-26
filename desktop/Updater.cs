@@ -33,42 +33,54 @@ internal static class Updater
 
     internal static async Task<UpdateInfo?> CheckAsync(CancellationToken token)
     {
-        if (Repository is null) return null;
+        if (Repository is null) throw new InvalidOperationException("Обновления недоступны для этого приложения.");
         using var client = Client();
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases/latest");
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         using var response = await client.SendAsync(request, timeout.Token);
-        if (!response.IsSuccessStatusCode) return null;
+        response.EnsureSuccessStatusCode();
         using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token));
         var root = json.RootElement;
-        if (!root.TryGetProperty("tag_name", out var tag) ||
-            !Version.TryParse(tag.GetString()?.TrimStart('v', 'V'), out var parsed)) return null;
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String ||
+            !Version.TryParse(tag.GetString()?.TrimStart('v', 'V'), out var parsed))
+            throw new InvalidDataException("Сервер не вернул номер версии.");
         var latest = Normalize(parsed);
-        if (latest <= Current || !root.TryGetProperty("assets", out var assets)) return null;
+        if (latest <= Current) return null;
+        if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException($"Файл обновления {latest} недоступен.");
 
         Uri? download = null, checksum = null;
         string? digest = null;
         foreach (var asset in assets.EnumerateArray())
         {
-            string? name = asset.GetProperty("name").GetString();
-            if (!Uri.TryCreate(asset.GetProperty("browser_download_url").GetString(), UriKind.Absolute, out var url) ||
+            if (asset.ValueKind != JsonValueKind.Object ||
+                !asset.TryGetProperty("name", out var nameValue) || nameValue.ValueKind != JsonValueKind.String ||
+                !asset.TryGetProperty("browser_download_url", out var urlValue) || urlValue.ValueKind != JsonValueKind.String ||
+                !Uri.TryCreate(urlValue.GetString(), UriKind.Absolute, out var url) ||
                 url.Scheme != Uri.UriSchemeHttps || url.IdnHost != "github.com") continue;
+            string? name = nameValue.GetString();
             if (name == Asset)
             {
                 download = url;
-                if (asset.TryGetProperty("digest", out var value) && value.GetString() is { } text &&
+                if (asset.TryGetProperty("digest", out var value) && value.ValueKind == JsonValueKind.String &&
+                    value.GetString() is { } text &&
                     text.StartsWith("sha256:", StringComparison.Ordinal)) digest = text[7..];
             }
             else if (name == Asset + ".sha256") checksum = url;
         }
-        if (download is null) return null;
-        if (digest is null && checksum is not null)
-            digest = (await client.GetStringAsync(checksum, timeout.Token)).Trim().Split(' ', 2)[0];
+        if (download is null) throw new InvalidDataException($"Файл обновления {latest} недоступен.");
+        if (!IsSha256(digest) && checksum is not null)
+            digest = (await client.GetStringAsync(checksum, timeout.Token))
+                .Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
         // Without a checksum the download cannot be verified, so the update is not offered.
-        if (digest is not { Length: 64 } || !digest.All(Uri.IsHexDigit)) return null;
+        if (digest is null || !IsSha256(digest))
+            throw new InvalidDataException($"Контрольная сумма обновления {latest} недоступна или некорректна.");
         return new(latest, download, digest.ToLowerInvariant());
+
+        static bool IsSha256(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
     }
 
     // Downloads next to the launcher as SV-FIXER-PC.exe.new and checks SHA-256 before anything is replaced.

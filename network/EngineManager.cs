@@ -1,10 +1,8 @@
 ﻿using System.ComponentModel;
 using System.Diagnostics;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
-using System.Security.AccessControl;
-using System.Security.Cryptography;
 using System.Security.Principal;
-using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 namespace Ronet.Network;
@@ -17,26 +15,18 @@ public sealed record EngineStrategy(string Id, string Version, IReadOnlyList<str
     public string[] DomainExceptions { get; init; } = [];
 }
 
+public sealed record EngineExit(string Strategy, int? Code, string Reason, DateTimeOffset At, bool Unexpected = false);
+
 public sealed class EngineManager(string storage, string bundled, Action<string> log, string? elevationExecutable = null,
     bool portableLauncher = false) : IAsyncDisposable
 {
+    internal EngineManager(string storage, string bundled, Action<string> log, bool brokerCapturesConflicts)
+        : this(storage, bundled, log) => this.brokerCapturesConflicts = brokerCapturesConflicts;
+
     public const string PackageVersion = "zapret-" + WinwsVersion;
     public const string WinwsVersion = "72.9";
     public static IReadOnlyList<EngineStrategy> Strategies => BypassProfiles.Catalog;
 
-    private static readonly Dictionary<string, string> hashes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["winws.exe"] = "AFFB4F69D2EA302A7ABCCD5325D81826E140DDAE014F1E070BC4A6C0DD555188",
-        ["WinDivert.dll"] = "C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2",
-        ["WinDivert64.sys"] = "8DA085332782708D8767BCACE5327A6EC7283C17CFB85E40B03CD2323A90DDC2",
-        ["cygwin1.dll"] = "103104A52E5293CE418944725DF19E2BF81AD9269B9A120D71D39028E821499B",
-        [BypassProfiles.FakeTls] = "936C2BEE4CFB80AA3C426B2DCBCC834B3FBCD1ADB17172959DC569C73A14275C",
-        [BypassProfiles.Quic] = "F4589C57749F956BB30538197A521D7005F8B0A8723B4707E72405E51DDAC50A",
-        [BypassProfiles.Tls4pda] = "EEFEAF09DDE8D69B1F176212541F63C68B314A33A335ECED99A8A29F17254DA8",
-        [BypassProfiles.DiscordUdp] = "2FE18B3BD20807D36704D0B072092EE49AE84EDCA907A4420AB9A0F0F28FDDCF",
-        [BypassProfiles.Stun] = "9CD5469309780CA56C0BD97266524A48C7EE529D02C3179CFECB20B260A59641",
-        [BypassProfiles.Sferum] = "E6DD8D724EECC6A7340BF64E2EBEC81C60BC4E078C6F702B4B6BA9BF184180AD"
-    };
     private readonly SemaphoreSlim gate = new(1);
     private readonly SemaphoreSlim operations = new(1);
     private Run? active;
@@ -45,6 +35,13 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
     private EngineStrategy? remoteStrategy;
     private bool cleaned;
     private int remoteInterface;
+    private EngineExit? lastExit;
+    private EngineExit? lastBrokerExit;
+    private ProtectedDnsStatus? remoteDns;
+    private ConflictDiagnostics.OwnProcess? localProcess;
+    private ConflictDiagnostics.OwnProcess? remoteProcess;
+    private string[]? brokerConflictLines;
+    private readonly bool brokerCapturesConflicts;
 
     /// <summary>Interface index (--wf-iface) the running winws is bound to, or null when it is unbound or not running.
     /// Restart the engine when the direct adapter's IPv4 index differs from this.</summary>
@@ -77,7 +74,18 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
     }
 
     public EngineStrategy? Current => useBroker ? Volatile.Read(ref remoteStrategy) : Volatile.Read(ref active)?.Strategy;
-    public event Action<string, int>? Exited;
+    public EngineExit? LastExit => Volatile.Read(ref lastExit);
+    public event Action<EngineExit>? Exited;
+
+    /// <summary>Read a fresh inventory using the UI process's current Windows permissions.</summary>
+    public (string? BlockingMessage, string[] Lines) ConflictReport()
+    {
+        var snapshot = ConflictDiagnostics.Read(OwnEngineProcess());
+        return (snapshot.BlockingMessage(), snapshot.ReportLines("отчёт для поддержки"));
+    }
+
+    private ConflictDiagnostics.OwnProcess? OwnEngineProcess() =>
+        useBroker ? Volatile.Read(ref remoteProcess) : Volatile.Read(ref localProcess);
 
     public Task StartAsync(string strategyId, CancellationToken token) =>
         ExclusiveAsync(() => StartCoreAsync(strategyId, token), token);
@@ -85,29 +93,89 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
     public Task StopAsync() => ExclusiveAsync(StopCoreAsync, CancellationToken.None);
 
     private DnsForwarder? forwarder;
+    private DnsFix.Target? dnsTarget;
+    private string? dnsError;
 
     private async Task StopForwarderAsync()
     {
         if (forwarder is null) return;
         await forwarder.DisposeAsync().ConfigureAwait(false);
         forwarder = null;
+        dnsTarget = null;
     }
 
     private string DnsBackup => DnsFix.BackupFile(Path.GetDirectoryName(Path.GetFullPath(storage))!);
 
-    /// <summary>Puts public DNS on the direct adapter so Roblox images load; needs the engine (and its broker) started first.</summary>
+    /// <summary>Points the direct adapter at the local DoH listener while the engine is running.</summary>
     public Task ApplyDnsFixAsync(CancellationToken token) => ExclusiveAsync(() => DnsCoreAsync("dns-apply", token), token);
 
     /// <summary>Puts the user's own DNS back; a no-op when nothing was changed.</summary>
-    public Task RestoreDnsFixAsync() => ExclusiveAsync(() => DnsCoreAsync("dns-restore", CancellationToken.None), CancellationToken.None);
+    public Task RestoreDnsFixAsync(CancellationToken token = default) =>
+        ExclusiveAsync(() => DnsCoreAsync("dns-restore", token), token);
 
-    /// <summary>Маршруты российских сетей мимо туннеля, пока обход работает; список уже должен лежать в папке данных.</summary>
-    public Task ApplyRuRoutesAsync(CancellationToken token) => ExclusiveAsync(() => RuCoreAsync("ru-apply", token), token);
+    public async Task<ProtectedDnsStatus> DnsStatusAsync(CancellationToken token)
+    {
+        if (useBroker) return Volatile.Read(ref remoteDns) ?? new(false, false, false, File.Exists(DnsBackup), null, null);
+        await gate.WaitAsync(token).ConfigureAwait(false);
+        try { return ReadLocalDnsStatus(); }
+        finally { gate.Release(); }
+    }
+
+    internal async Task<EngineBroker.Reply> BrokerReplyAsync(string? commandError, EngineBroker.EventBuffer events)
+    {
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // Observe the exit even if the process wait continuation has yet to take the gate.
+            if (active is { } run && run.Process.HasExited) await HandleLocalExitAsync(run).ConfigureAwait(false);
+            string[]? conflictLines = brokerConflictLines;
+            brokerConflictLines = null;
+            return new(Current?.Id, active?.Process.TotalProcessorTime.Ticks, commandError, BoundInterfaceIndex,
+                ReadLocalDnsStatus(), LastExit, events.Drain(), localProcess, conflictLines);
+        }
+        finally { gate.Release(); }
+    }
+
+    private ProtectedDnsStatus ReadLocalDnsStatus()
+    {
+        bool configured = false;
+        string? error = dnsError;
+        if (dnsTarget is { } target)
+        {
+            try
+            {
+                var direct = NetworkDiscovery.Read(null);
+                configured = direct.Happ is null && direct.Direct is { } adapter && adapter.Id == target.Id &&
+                    adapter.IPv4 == target.IPv4 && adapter.IPv6 == target.IPv6 && DnsFix.IsConfigured(target);
+            }
+            catch (NetworkInformationException failure)
+            {
+                error ??= $"Чтение DNS адаптера {target.Name}, код Windows {failure.NativeErrorCode}: {failure.Message}";
+            }
+        }
+        return new(forwarder?.HasIPv4 == true, forwarder?.HasIPv6 == true, configured,
+            File.Exists(DnsBackup), dnsTarget?.Name, error);
+    }
+
+    private readonly RuRoutes.Session ruRoutes = new();
+    private string? lastRuRouteReport;
+
+    /// <summary>Маршруты российских сайтов мимо туннеля, пока обход работает.</summary>
+    public Task ApplyRuRoutesAsync(CancellationToken token) => ApplyRuRoutesAsync([], token);
+
+    public Task ApplyRuRoutesAsync(string[] domains, CancellationToken token)
+    {
+        var hosts = RuRoutes.ParseDomains(string.Join(',', domains));
+        string command = hosts.Length == 0 ? "ru-apply" : EngineBroker.RuApplyPrefix + string.Join(',', hosts);
+        return ExclusiveAsync(() => RuCoreAsync(command, token), token);
+    }
 
     public Task RemoveRuRoutesAsync() => ExclusiveAsync(() => RuCoreAsync("ru-remove", CancellationToken.None), CancellationToken.None);
 
     internal async Task RuCoreAsync(string command, CancellationToken token)
     {
+        string[] domains = command.StartsWith(EngineBroker.RuApplyPrefix, StringComparison.Ordinal)
+            ? RuRoutes.ParseDomains(command[EngineBroker.RuApplyPrefix.Length..]) : [];
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
@@ -121,14 +189,28 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
                 await SendToBrokerAsync(command, token).ConfigureAwait(false);
                 return;
             }
-            string directory = Path.GetDirectoryName(Path.GetFullPath(storage))!;
-            await Task.Run(() =>
+            if (command == "ru-remove")
             {
-                if (command == "ru-apply") log($"Маршруты России напрямую: {RuRoutes.Apply(directory)} сетей.");
-                else RuRoutes.Remove(directory);
-            }, token).ConfigureAwait(false);
+                await Task.Run(ruRoutes.Remove, token).ConfigureAwait(false);
+                lastRuRouteReport = null;
+                return;
+            }
+            if (Current is null) throw new InvalidOperationException("Сначала включи обход.");
+
+            string directory = Path.GetDirectoryName(Path.GetFullPath(storage))!;
+            string report = await Task.Run(() => ruRoutes.ApplyAsync(directory, domains, token), token).ConfigureAwait(false);
+            if (lastRuRouteReport == report) return;
+            lastRuRouteReport = report;
+            log("[Российские сайты напрямую] " + report);
         }
         finally { gate.Release(); }
+    }
+
+    private async Task RestoreRuRoutesOnStopAsync()
+    {
+        try { await Task.Run(ruRoutes.Remove).ConfigureAwait(false); }
+        catch (Win32Exception error) { log("[Восстановление маршрутов] " + error.Message); }
+        lastRuRouteReport = null;
     }
 
     internal async Task DnsCoreAsync(string command, CancellationToken token)
@@ -138,39 +220,72 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         {
             if (useBroker)
             {
-                // Without a broker nothing elevated changed DNS in this run, and a broker restores on its own exit.
+                // An earlier session may have died while Windows still pointed at its loopback listener.
+                // Recovery must work without starting winws (including when another bypass conflicts).
+                bool recoveryOnly = false;
                 if (broker is null)
                 {
-                    if (command == "dns-restore") return;
-                    throw new InvalidOperationException("Сначала включи обход.");
+                    if (command != "dns-restore") throw new InvalidOperationException("Сначала включи обход.");
+                    if (!File.Exists(DnsBackup)) return;
+                    log("Восстановление DNS прошлого сеанса: запускаю помощник с правами администратора без включения обхода.");
+                    broker = await EngineBroker.LaunchAsync(elevationExecutable!, portableLauncher, token).ConfigureAwait(false);
+                    recoveryOnly = true;
                 }
-                await SendToBrokerAsync(command, token).ConfigureAwait(false);
+                try { await SendToBrokerAsync(command, token).ConfigureAwait(false); }
+                finally { if (recoveryOnly) CloseBroker(); }
                 return;
             }
-            string backup = DnsBackup;
-            if (command == "dns-apply")
-            {
-                // The forwarder answers over HTTPS; if port 53 is taken, plain public DNS is still better than nothing.
-                if (forwarder is null)
-                    try { forwarder = DnsForwarder.Start(); }
-                    catch (System.Net.Sockets.SocketException error) { log($"Локальный DNS не запущен: {error.Message}"); }
-                bool? local = forwarder is null ? null : forwarder.HasIPv6;
-                try { await Task.Run(() => DnsFix.Apply(backup, local), token).ConfigureAwait(false); }
-                catch
-                {
-                    await StopForwarderAsync().ConfigureAwait(false);
-                    throw;
-                }
-                return;
-            }
-            try { await Task.Run(() => DnsFix.Restore(backup), token).ConfigureAwait(false); }
-            finally { await StopForwarderAsync().ConfigureAwait(false); }
+            await ChangeLocalDnsAsync(command, token).ConfigureAwait(false);
         }
         finally { gate.Release(); }
     }
 
-    internal async Task VerifyBundledAsync(CancellationToken token) =>
-        DisposeFiles(await VerifyAsync(bundled, token).ConfigureAwait(false));
+    private async Task ChangeLocalDnsAsync(string command, CancellationToken token)
+    {
+        string backup = DnsBackup;
+        try
+        {
+            if (command == "dns-restore")
+            {
+                if (File.Exists(backup)) RequireDnsPrivileges();
+                if (await DnsFix.RestoreAsync(backup, token).ConfigureAwait(false))
+                    log("Исходные настройки DNS восстановлены.");
+                await StopForwarderAsync().ConfigureAwait(false);
+                dnsError = null;
+                return;
+            }
+
+            if (Current is null) throw new InvalidOperationException("Защищённый DNS: сначала включи обход.");
+            RequireDnsPrivileges();
+            var target = DnsFix.SelectAdapter();
+            forwarder ??= DnsForwarder.Start(DnsForwarder.Upstreams, DnsForwarder.DnsPort,
+                target.IPv4 is not null, target.IPv6 is not null);
+            forwarder.RequireListeners(target.IPv4 is not null, target.IPv6 is not null);
+            // Keep the listener available if rollback fails and Windows can still point at it.
+            if (dnsTarget != target || !DnsFix.IsConfigured(target))
+            {
+                await forwarder.VerifyUpstreamAsync(token).ConfigureAwait(false);
+                dnsTarget = target;
+                await DnsFix.ApplyAsync(backup, target, token).ConfigureAwait(false);
+                log("Аварийное восстановление DNS подготовлено: Windows вернёт исходные настройки после перезапуска, даже без запуска фиксера.");
+            }
+            dnsError = null;
+            log($"Защищённый DNS настроен на адаптере {target.Name}, локальный сервер: " +
+                string.Join(", ", new[] { target.IPv4 is null ? null : "127.0.0.1", target.IPv6 is null ? null : "::1" }.OfType<string>()) + ".");
+        }
+        catch (Exception error)
+        {
+            dnsError = error.Message;
+            if (!File.Exists(backup)) await StopForwarderAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static void RequireDnsPrivileges()
+    {
+        if (!Environment.IsPrivilegedProcess)
+            throw new InvalidOperationException("Изменение DNS: права администратора отсутствуют, код Windows 5.");
+    }
 
     internal async Task<T> ExclusiveAsync<T>(Func<Task<T>> work, CancellationToken token)
     {
@@ -190,7 +305,8 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            CleanupLegacyStorage();
+            if (useBroker) CleanupLegacyStorage();
+            var timing = Stopwatch.StartNew();
             if (useBroker)
             {
                 if (BypassProfiles.Find(strategyId) is null)
@@ -198,6 +314,7 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
                 if (broker is null)
                 {
                     broker = await EngineBroker.LaunchAsync(elevationExecutable!, portableLauncher, token).ConfigureAwait(false);
+                    log($"Запуск помощника WinDivert и запрос Windows: {timing.ElapsedMilliseconds} мс.");
                     _ = ObserveBrokerAsync(broker);
                 }
                 await SendToBrokerAsync("start " + strategyId, token).ConfigureAwait(false);
@@ -210,43 +327,45 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
                 if (running.Strategy.Id == strategyId) return;
                 throw new InvalidOperationException("Остановите текущую стратегию zapret перед переключением.");
             }
-            if (active is { } exited) { active = null; exited.Dispose(); }
+            if (active is { } exited) await HandleLocalExitAsync(exited).ConfigureAwait(false);
 
             var strategy = BypassProfiles.Find(strategyId) ?? throw new ArgumentException("Неизвестная стратегия.", nameof(strategyId));
             CheckPrerequisites();
             int? iface = ResolveInterface();
-
-            var (source, sourceFiles) = await OpenSelectedAsync(token).ConfigureAwait(false);
-            string package;
-            try { package = await StageForLaunchAsync(source, sourceFiles, token).ConfigureAwait(false); }
-            finally { DisposeFiles(sourceFiles); }
-            List<FileStream>? files = null;
+            long prerequisitesMs = timing.ElapsedMilliseconds;
+            var package = await EnginePackage.OpenAsync(bundled, log, token).ConfigureAwait(false);
+            long packageMs = timing.ElapsedMilliseconds;
             Run? run = null;
             try
             {
-                files = await VerifyAsync(package, token).ConfigureAwait(false);
-                var validationFiles = await VerifyAsync(package, token).ConfigureAwait(false);
-                await ValidateArgumentsAsync(package, strategy, iface, validationFiles, token).ConfigureAwait(false);
-                run = LaunchExclusive(package, strategy, iface, files) with { PrivateDirectory = package };
+                await ValidateArgumentsAsync(package.Directory, strategy, iface, token).ConfigureAwait(false);
+                long validationMs = timing.ElapsedMilliseconds;
+                run = LaunchExclusive(package, strategy, iface);
+                long launchMs = timing.ElapsedMilliseconds;
                 var wait = run.Process.WaitForExitAsync(token);
                 var startup = Task.Delay(800, token);
                 if (await Task.WhenAny(wait, startup).ConfigureAwait(false) == wait)
                 {
                     await wait.ConfigureAwait(false);
-                    throw new InvalidOperationException($"winws завершился при запуске, код {run.Process.ExitCode}.");
+                    string reason = $"winws завершился при запуске, код {run.Process.ExitCode}.";
+                    Volatile.Write(ref lastExit, new(strategy.Id, run.Process.ExitCode, reason, DateTimeOffset.Now));
+                    throw new InvalidOperationException(reason);
                 }
                 await startup.ConfigureAwait(false);
+                DateTimeOffset? started = null;
+                try { started = run.Process.StartTime; }
+                catch (Exception error) when (error is Win32Exception or InvalidOperationException) { }
+                Volatile.Write(ref localProcess, new(run.Process.Id, Environment.ProcessId, started, run.InterfaceIndex));
                 active = run;
                 _ = ObserveExitAsync(run);
                 log($"{PackageVersion}, {strategy.Id}, PID {run.Process.Id}, iface {(iface?.ToString() ?? "none")}");
+                log($"Запуск winws за {timing.ElapsedMilliseconds} мс. Адаптер и конфликты {prerequisitesMs} мс, " +
+                    $"пакет {packageMs - prerequisitesMs} мс, проверка аргументов {validationMs - packageMs} мс, " +
+                    $"запуск процесса {launchMs - validationMs} мс, наблюдение {timing.ElapsedMilliseconds - launchMs} мс.");
             }
             catch
             {
-                if (run is null)
-                {
-                    if (files is not null) DisposeFiles(files);
-                    RemovePackageDirectory(package);
-                }
+                if (run is null) package.Dispose();
                 else await run.StopAsync().ConfigureAwait(false);
                 throw;
             }
@@ -265,8 +384,15 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
                 return;
             }
             var run = active;
+            if (run is not null && run.Process.HasExited)
+            {
+                await HandleLocalExitAsync(run).ConfigureAwait(false);
+                return;
+            }
             active = null;
-            if (run is not null) await run.StopAsync().ConfigureAwait(false);
+            Volatile.Write(ref localProcess, null);
+            try { if (run is not null) await run.StopAsync().ConfigureAwait(false); }
+            finally { await RestoreRuRoutesOnStopAsync().ConfigureAwait(false); }
         }
         finally { gate.Release(); }
     }
@@ -285,25 +411,57 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         finally { gate.Release(); }
     }
 
-    internal void CheckPrerequisites()
+    internal void CheckPrerequisites(string context = "перед запуском")
     {
         if (!useBroker && !IsAdministrator())
             throw new InvalidOperationException("Для запуска WinDivert откройте SV FIXER PC с правами администратора.");
-        string? conflict = FindConflict();
-        if (conflict is not null) throw new InvalidOperationException($"Обнаружен возможный конфликт: {conflict}.");
+        var snapshot = ConflictDiagnostics.Read(OwnEngineProcess());
+        string? conflict = snapshot.BlockingMessage();
+        if (conflict is null && (context != "перед запуском" ||
+            (snapshot.Processes.Count == 0 && snapshot.Services.Count == 0 && snapshot.Errors.Count == 0))) return;
+        LogConflicts(snapshot.ReportLines(context));
+        if (conflict is not null) throw new InvalidOperationException(conflict);
+    }
+
+    private void LogConflicts(string[] lines)
+    {
+        if (brokerCapturesConflicts)
+            brokerConflictLines = brokerConflictLines is null ? lines : [.. brokerConflictLines, .. lines];
+        else
+            foreach (string line in lines) log(line);
     }
 
     private async Task<EngineBroker.Reply> SendToBrokerAsync(string command, CancellationToken token)
     {
         EngineBroker.Reply reply;
         try { reply = await broker!.SendAsync(command, token).ConfigureAwait(false); }
-        catch
+        catch (Exception error)
         {
+            string? previous = Current?.Id;
             CloseBroker();
+            if (previous is not null)
+            {
+                string operation = command.Split(' ', 2)[0];
+                string reason = $"Помощник WinDivert, команда {operation}: {error.Message}";
+                RecordExit(new(previous, null, reason, DateTimeOffset.Now, Unexpected: command != "stop"));
+            }
             throw;
         }
         Volatile.Write(ref remoteStrategy, BypassProfiles.Find(reply.Strategy));
         Volatile.Write(ref remoteInterface, reply.Strategy is null ? 0 : reply.InterfaceIndex ?? 0);
+        Volatile.Write(ref remoteDns, reply.Dns);
+        Volatile.Write(ref remoteProcess, reply.OwnProcess);
+        if (reply.Events is { } messages)
+            foreach (string message in messages) log(message);
+        if (reply.ConflictLines is { } conflictLines)
+            foreach (string line in conflictLines) log(line);
+        if (reply.LastExit is { } exit && exit != lastBrokerExit)
+        {
+            lastBrokerExit = exit;
+            // Startup errors are returned to the caller and have their own recovery path.
+            if (exit.Unexpected) RecordExit(exit);
+            else Volatile.Write(ref lastExit, exit);
+        }
         if (reply.Error is not null) throw new InvalidOperationException(reply.Error);
         return reply;
     }
@@ -317,15 +475,11 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
             try
             {
                 if (broker != observed) return;
-                string? previous = Current?.Id;
-                int exitCode;
-                try { exitCode = (await SendToBrokerAsync("status", CancellationToken.None).ConfigureAwait(false)).ExitCode; }
+                try { await SendToBrokerAsync("status", CancellationToken.None).ConfigureAwait(false); }
                 catch (Exception error)
                 {
                     log($"Помощник WinDivert отключился: {error.Message}");
-                    exitCode = -1;
                 }
-                if (previous is not null && Current is null) Exited?.Invoke(previous, exitCode);
                 if (broker != observed) return;
             }
             finally { gate.Release(); }
@@ -338,6 +492,9 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         broker = null;
         Volatile.Write(ref remoteStrategy, null);
         Volatile.Write(ref remoteInterface, 0);
+        Volatile.Write(ref remoteDns, null);
+        Volatile.Write(ref remoteProcess, null);
+        lastBrokerExit = null;
         client?.Dispose();
     }
 
@@ -346,9 +503,6 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         using var identity = WindowsIdentity.GetCurrent();
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
-
-    private async Task<(string, List<FileStream>)> OpenSelectedAsync(CancellationToken token) =>
-        (bundled, await VerifyAsync(bundled, token).ConfigureAwait(false));
 
     private void CleanupLegacyStorage()
     {
@@ -365,7 +519,7 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
                     if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
                     if (entry is FileInfo { Name: "selected.txt" } or FileInfo { Extension: ".tmp" }) entry.Delete();
                     else if (entry is DirectoryInfo { Name.Length: > 33 } directory && directory.Name[^33] == '-' &&
-                        Guid.TryParseExact(directory.Name[^32..], "N", out _)) RemovePackageDirectory(directory.FullName);
+                        Guid.TryParseExact(directory.Name[^32..], "N", out _)) EnginePackage.RemoveLegacyStoragePackage(directory.FullName);
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
@@ -373,88 +527,21 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
-    private static async Task<List<FileStream>> VerifyAsync(string directory, CancellationToken token)
+    private async Task ValidateArgumentsAsync(string directory, EngineStrategy strategy, int? iface, CancellationToken token)
     {
-        var files = new List<FileStream>();
+        var run = Launch(directory, strategy, iface, dryRun: true);
         try
         {
-            foreach (var (file, expected) in hashes)
-            {
-                var stream = new FileStream(Path.Combine(directory, file), FileMode.Open, FileAccess.Read, FileShare.Read,
-                    8192, FileOptions.Asynchronous);
-                files.Add(stream);
-                string actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
-                if (actual != expected) throw new IOException($"SHA-256 не совпадает для {file}.");
-            }
-            return files;
-        }
-        catch { DisposeFiles(files); throw; }
-    }
-
-    private static async Task<string> StageForLaunchAsync(string source, List<FileStream> files, CancellationToken token)
-    {
-        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        string directory = Path.Combine(windows, "Temp", "SV-FIXER-PC-" + Guid.NewGuid().ToString("N"));
-        var security = new DirectorySecurity();
-        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-        security.SetOwner(administrators);
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        foreach (var account in new[] { administrators, system })
-            security.AddAccessRule(new(account, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        new DirectoryInfo(directory).Create(security);
-        try
-        {
-            foreach (var file in files)
-            {
-                string name = Path.GetRelativePath(source, file.Name);
-                if (!hashes.ContainsKey(name)) throw new IOException("Неизвестный файл пакета.");
-                await using var target = new FileStream(Path.Combine(directory, name), FileMode.CreateNew,
-                    FileAccess.Write, FileShare.None, 8192, FileOptions.Asynchronous);
-                file.Position = 0;
-                await file.CopyToAsync(target, token).ConfigureAwait(false);
-            }
-            return directory;
-        }
-        catch
-        {
-            RemovePackageDirectory(directory);
-            throw;
-        }
-    }
-
-    private static bool RemovePackageDirectory(string directory)
-    {
-        try
-        {
-            foreach (string file in hashes.Keys) File.Delete(Path.Combine(directory, file));
-            Directory.Delete(directory);
-            return true;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
-    }
-
-    private async Task ValidateArgumentsAsync(string directory, EngineStrategy strategy, int? iface, List<FileStream> files, CancellationToken token)
-    {
-        Run? run = null;
-        try
-        {
-            run = Launch(directory, strategy, iface, files, dryRun: true);
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
             budget.CancelAfter(TimeSpan.FromSeconds(8));
             await run.Process.WaitForExitAsync(budget.Token).ConfigureAwait(false);
             if (run.Process.ExitCode != 0)
                 throw new IOException($"Проверка {strategy.Id} завершилась с кодом {run.Process.ExitCode}.");
         }
-        finally
-        {
-            if (run is null) DisposeFiles(files);
-            else await run.StopAsync().ConfigureAwait(false);
-        }
+        finally { await run.StopAsync().ConfigureAwait(false); }
     }
 
-    private Run Launch(string directory, EngineStrategy strategy, int? iface, List<FileStream> files, bool dryRun)
+    private Run Launch(string directory, EngineStrategy strategy, int? iface, bool dryRun)
     {
         using var job = WindowsJob.Create();
         var info = new ProcessStartInfo(Path.Combine(directory, "winws.exe"))
@@ -478,7 +565,7 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
             catch (Win32Exception) when (dryRun && process.HasExited) { }
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            return new(strategy, process, job.Transfer(), files) { InterfaceIndex = iface is > 0 ? iface : null };
+            return new(strategy, process, job.Transfer()) { InterfaceIndex = iface is > 0 ? iface : null };
         }
         catch
         {
@@ -489,17 +576,22 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         }
     }
 
-    private Run LaunchExclusive(string directory, EngineStrategy strategy, int? iface, List<FileStream> files)
+    private Run LaunchExclusive(EnginePackage.Lease package, EngineStrategy strategy, int? iface)
     {
         using var mutex = new Mutex(false, @"Global\SV-FIXER-PC-winws-launch");
         bool entered;
         try { entered = mutex.WaitOne(0); }
         catch (AbandonedMutexException) { entered = true; }
-        if (!entered) throw new InvalidOperationException("Другой экземпляр SV FIXER PC запускает zapret.");
+        if (!entered)
+        {
+            var snapshot = ConflictDiagnostics.Read(OwnEngineProcess());
+            LogConflicts(snapshot.ReportLines("одновременный запуск"));
+            throw new InvalidOperationException("Другой экземпляр SV FIXER PC запускает zapret. Подождите и повторите. Подробности в журнале.");
+        }
         try
         {
-            CheckPrerequisites();
-            return Launch(directory, strategy, iface, files, dryRun: false);
+            CheckPrerequisites("непосредственно перед запуском winws");
+            return Launch(package.Directory, strategy, iface, dryRun: false) with { Package = package };
         }
         finally { mutex.ReleaseMutex(); }
     }
@@ -512,37 +604,38 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         try
         {
             if (active != run) return;
-            active = null;
-            int code = run.Process.ExitCode;
-            run.Dispose();
-            log($"winws неожиданно завершился, код {code}.");
-            Exited?.Invoke(run.Strategy.Id, code);
+            await HandleLocalExitAsync(run).ConfigureAwait(false);
         }
         finally { gate.Release(); }
     }
 
-    private static string? FindConflict()
+    private async Task HandleLocalExitAsync(Run run)
     {
-        foreach (string name in new[] { "winws", "winws2", "goodbyedpi" })
+        RecordLocalExit(run);
+        await RestoreRuRoutesOnStopAsync().ConfigureAwait(false);
+        if (forwarder is null) return;
+        try
         {
-            var matches = Process.GetProcessesByName(name);
-            foreach (var process in matches) process.Dispose();
-            if (matches.Length > 0) return name;
+            using var restore = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await ChangeLocalDnsAsync("dns-restore", restore.Token).ConfigureAwait(false);
         }
-        using var services = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services");
-        foreach (string name in services?.GetSubKeyNames() ?? [])
-        {
-            using var service = services!.OpenSubKey(name);
-            if (service?.GetValue("ImagePath", "", RegistryValueOptions.DoNotExpandEnvironmentNames) is string path &&
-                new[] { "winws.exe", "winws2.exe", "goodbyedpi.exe" }.Any(exe => path.Contains(exe, StringComparison.OrdinalIgnoreCase)))
-                return $"зарегистрированная служба {name}";
-        }
-        return null;
+        catch (Exception error) { log($"DNS после остановки winws: {error.Message}"); }
     }
 
-    private static void DisposeFiles(List<FileStream> files)
+    private void RecordLocalExit(Run run)
     {
-        foreach (var file in files) file.Dispose();
+        active = null;
+        Volatile.Write(ref localProcess, null);
+        int code = run.Process.ExitCode;
+        run.Dispose();
+        RecordExit(new(run.Strategy.Id, code, $"winws неожиданно завершился, код {code}.", DateTimeOffset.Now, Unexpected: true));
+    }
+
+    private void RecordExit(EngineExit exit)
+    {
+        Volatile.Write(ref lastExit, exit);
+        log(exit.Reason);
+        if (exit.Unexpected) Exited?.Invoke(exit);
     }
 
     public async ValueTask DisposeAsync()
@@ -566,9 +659,9 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         }
     }
 
-    private sealed record Run(EngineStrategy Strategy, Process Process, SafeFileHandle Job, List<FileStream> Files) : IDisposable
+    private sealed record Run(EngineStrategy Strategy, Process Process, SafeFileHandle Job) : IDisposable
     {
-        internal string? PrivateDirectory { get; init; }
+        internal EnginePackage.Lease? Package { get; init; }
         internal int? InterfaceIndex { get; init; }
         internal async Task StopAsync()
         {
@@ -581,8 +674,7 @@ public sealed class EngineManager(string storage, string bundled, Action<string>
         {
             Job.Dispose();
             Process.Dispose();
-            DisposeFiles(Files);
-            if (PrivateDirectory is not null) RemovePackageDirectory(PrivateDirectory);
+            Package?.Dispose();
         }
     }
 

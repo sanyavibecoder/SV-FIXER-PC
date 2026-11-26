@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string] $Version = '1.8.7',
+    [ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+\z')]
+    [string] $Version,
     [ValidatePattern('^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')]
     [string] $UpdateRepository = '',
     [string] $OutputDirectory
@@ -9,6 +9,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+if (!$PSBoundParameters.ContainsKey('Version')) {
+    $Version = & (Join-Path $PSScriptRoot 'get-project-version.ps1')
+}
 if (!$OutputDirectory) {
     $OutputDirectory = Join-Path $projectRoot 'artifacts/portable'
 }
@@ -35,11 +38,26 @@ try {
 
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'portable.cpp') -Destination $staging
     Copy-Item -LiteralPath (Join-Path $projectRoot 'desktop/Assets/app.ico') -Destination (Join-Path $staging 'app.ico')
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'desktop/Assets/Fonts/unbounded_medium.ttf') -Destination $staging
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'desktop/Assets/Fonts/inter_regular.ttf') -Destination $staging
     # VERSIONINFO: имя и версия в свойствах файла, запросе UAC и диспетчере задач.
     $commaVersion = ($Version -replace '\.', ',') + ',0'
     Set-Content -LiteralPath (Join-Path $staging 'payload.rc') -Encoding ascii -Value @(
+        '#include <winres.h>',
         '1 ICON "app.ico"',
         '101 RCDATA "payload\\ronet111.exe"',
+        '102 RCDATA "unbounded_medium.ttf"',
+        '103 RCDATA "inter_regular.ttf"',
+        '104 DIALOGEX 0, 0, 300, 150',
+        'STYLE WS_POPUP | WS_CAPTION | DS_MODALFRAME | DS_SETFONT | DS_CENTER | DS_SETFOREGROUND',
+        'CAPTION "SV FIXER PC"',
+        'FONT 9, "Segoe UI"',
+        'BEGIN',
+        '  CONTROL "", 1002, "Static", SS_ICON, 12, 12, 20, 20',
+        '  LTEXT "", 1001, 42, 12, 246, 110, SS_NOPREFIX',
+        '  DEFPUSHBUTTON "", IDYES, 178, 128, 52, 14',
+        '  PUSHBUTTON "", IDNO, 236, 128, 52, 14',
+        'END',
         '1 VERSIONINFO',
         "FILEVERSION $commaVersion",
         "PRODUCTVERSION $commaVersion",
@@ -71,7 +89,7 @@ call "$vcvars" >nul
 if errorlevel 1 exit /b 1
 rc /nologo /fo payload.res payload.rc
 if errorlevel 1 exit /b 1
-cl /nologo /utf-8 /std:c++17 /O2 /EHsc /MT /W4 /WX portable.cpp payload.res /link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /OUT:SV-FIXER-PC.exe advapi32.lib ole32.lib shell32.lib user32.lib
+cl /nologo /utf-8 /std:c++17 /O2 /EHsc /MT /W4 /WX portable.cpp payload.res /link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /OUT:SV-FIXER-PC.exe advapi32.lib gdi32.lib ole32.lib shell32.lib user32.lib
 "@ | Set-Content -LiteralPath (Join-Path $staging 'build-launcher.cmd') -Encoding ascii
 
     Push-Location -LiteralPath $staging

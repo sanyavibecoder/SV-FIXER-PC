@@ -1,8 +1,9 @@
 using System.ComponentModel;
-using System.Diagnostics;
+using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace ronet111;
 
@@ -12,21 +13,6 @@ internal sealed class RobloxGame(long placeId, long universeId, string name, str
     public long UniverseId { get; } = universeId;
     public string Name { get; } = name;
     public string Players { get; } = players;
-
-    // "117 729 онлайн · пинг ~80 мс": пинг дописывается, когда придёт список серверов.
-    public string Details => ping is { } value ? $"{Players} · пинг ~{value} мс" : Players;
-
-    private int? ping;
-    public int? Ping
-    {
-        get => ping;
-        set
-        {
-            ping = value;
-            PropertyChanged?.Invoke(this, new(nameof(Ping)));
-            PropertyChanged?.Invoke(this, new(nameof(Details)));
-        }
-    }
 
     private ImageSource? icon;
     public ImageSource? Icon
@@ -42,7 +28,7 @@ internal sealed class RobloxGame(long placeId, long universeId, string name, str
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
-/// <summary>Поиск любой игры Roblox через публичный поиск сайта и запуск через roblox://.</summary>
+/// <summary>Поиск игр через публичный API Roblox.</summary>
 internal static class RobloxGames
 {
     private const int MaxResults = 25;
@@ -52,6 +38,7 @@ internal static class RobloxGames
 
     internal static async Task<IReadOnlyList<RobloxGame>> SearchAsync(string query, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         query = query.Trim();
         if (query.Length is 0 or > 60) return [];
         lock (SearchCache)
@@ -79,34 +66,55 @@ internal static class RobloxGames
         string url = "https://thumbnails.roblox.com/v1/games/icons?universeIds=" + string.Join(",", ids) +
             "&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false";
         using var json = await GetJsonAsync(url, token).ConfigureAwait(false);
-        if (!json.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) return icons;
+        if (!TryProperty(json.RootElement, "data", JsonValueKind.Array, out var data)) return icons;
         foreach (var item in data.EnumerateArray())
         {
-            if (item.TryGetProperty("targetId", out var target) && target.TryGetInt64(out long id) &&
-                item.TryGetProperty("imageUrl", out var image) && Uri.TryCreate(image.GetString(), UriKind.Absolute, out var uri) &&
+            if (TryProperty(item, "targetId", JsonValueKind.Number, out var target) && target.TryGetInt64(out long id) &&
+                TryProperty(item, "imageUrl", JsonValueKind.String, out var image) &&
+                Uri.TryCreate(image.GetString(), UriKind.Absolute, out var uri) &&
                 uri.Scheme == Uri.UriSchemeHttps && uri.Host.EndsWith(".rbxcdn.com", StringComparison.OrdinalIgnoreCase))
                 icons[id] = uri;
         }
         return icons;
     }
 
+    internal static async Task<ImageSource> LoadIconAsync(Uri uri, CancellationToken token)
+    {
+        var bytes = await Http.GetByteArrayAsync(uri, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        using var stream = new MemoryStream(bytes, writable: false);
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.StreamSource = stream;
+        image.DecodePixelWidth = 96;
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.EndInit();
+        image.Freeze();
+        return image;
+    }
+
     internal static IReadOnlyList<RobloxGame> Parse(JsonElement root)
     {
         List<RobloxGame> games = [];
-        if (!root.TryGetProperty("searchResults", out var groups) || groups.ValueKind != JsonValueKind.Array) return games;
+        if (!TryProperty(root, "searchResults", JsonValueKind.Array, out var groups)) return games;
         foreach (var group in groups.EnumerateArray())
         {
-            if (!group.TryGetProperty("contents", out var contents) || contents.ValueKind != JsonValueKind.Array) continue;
+            if (!TryProperty(group, "contents", JsonValueKind.Array, out var contents)) continue;
             foreach (var item in contents.EnumerateArray())
             {
-                if (item.TryGetProperty("contentType", out var type) && type.GetString() != "Game") continue;
-                if (!item.TryGetProperty("rootPlaceId", out var place) || !place.TryGetInt64(out long placeId) || placeId <= 0) continue;
-                string name = item.TryGetProperty("name", out var title) ? title.GetString() ?? "" : "";
-                name = new string(name.Where(c => !char.IsControl(c)).ToArray()).Trim();
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                if (item.TryGetProperty("contentType", out var type) &&
+                    (type.ValueKind != JsonValueKind.String || type.GetString() != "Game")) continue;
+                if (!TryProperty(item, "rootPlaceId", JsonValueKind.Number, out var place) ||
+                    !place.TryGetInt64(out long placeId) || placeId <= 0) continue;
+                if (!TryProperty(item, "name", JsonValueKind.String, out var title) || title.GetString() is not { } text) continue;
+                string name = new string(text.Where(c => !char.IsControl(c)).ToArray()).Trim();
                 if (name.Length == 0) continue;
                 if (name.Length > 80) name = name[..80] + "…";
-                long players = item.TryGetProperty("playerCount", out var count) && count.TryGetInt64(out long value) ? value : 0;
-                long universe = item.TryGetProperty("universeId", out var root2) && root2.TryGetInt64(out long u) ? u : 0;
+                long players = TryProperty(item, "playerCount", JsonValueKind.Number, out var count) &&
+                    count.TryGetInt64(out long value) ? value : 0;
+                long universe = TryProperty(item, "universeId", JsonValueKind.Number, out var id) &&
+                    id.TryGetInt64(out long u) ? u : 0;
                 games.Add(new(placeId, universe, name, players > 0 ? $"{players:N0} онлайн".Replace(' ', ' ') : "никого онлайн"));
                 if (games.Count >= MaxResults) return games;
             }
@@ -122,10 +130,11 @@ internal static class RobloxGames
         string url = "https://apis.roblox.com/games-autocomplete/v1/get-suggestion/" + Uri.EscapeDataString(prefix);
         using var json = await GetJsonAsync(url, token).ConfigureAwait(false);
         List<string> found = [];
-        if (!json.RootElement.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array) return found;
+        if (!TryProperty(json.RootElement, "entries", JsonValueKind.Array, out var entries)) return found;
         foreach (var entry in entries.EnumerateArray())
         {
-            if (!entry.TryGetProperty("searchQuery", out var query) || query.GetString() is not { Length: > 0 } text) continue;
+            if (!TryProperty(entry, "searchQuery", JsonValueKind.String, out var query) ||
+                query.GetString() is not { Length: > 0 } text) continue;
             text = new string(text.Where(c => !char.IsControl(c)).ToArray()).Trim();
             if (text.Length is > 0 and <= 60 && !found.Contains(text, StringComparer.OrdinalIgnoreCase)) found.Add(text);
             if (found.Count >= 6) break;
@@ -133,31 +142,10 @@ internal static class RobloxGames
         return found;
     }
 
-    private static readonly Dictionary<long, (int? Ping, DateTime At)> PingCache = [];
-
-    /// <summary>
-    /// Типичный пинг на серверах игры: медиана пинга, который сообщают её публичные серверы.
-    /// Roblox раскрывает адрес сервера только при входе в игру, поэтому замерить свой пинг заранее нельзя.
-    /// Список серверов Roblox ограничивает по частоте, поэтому ответ запоминается на 5 минут.
-    /// </summary>
-    internal static async Task<int?> TypicalPingAsync(long placeId, CancellationToken token)
+    private static bool TryProperty(JsonElement element, string name, JsonValueKind kind, out JsonElement value)
     {
-        lock (PingCache)
-        {
-            if (PingCache.TryGetValue(placeId, out var cached) && DateTime.UtcNow - cached.At < TimeSpan.FromMinutes(5))
-                return cached.Ping;
-        }
-        string url = "https://games.roblox.com/v1/games/" + placeId.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-            "/servers/Public?sortOrder=Desc&limit=100";
-        using var json = await GetJsonAsync(url, token).ConfigureAwait(false);
-        List<int> pings = [];
-        if (json.RootElement.TryGetProperty("data", out var servers) && servers.ValueKind == JsonValueKind.Array)
-            foreach (var server in servers.EnumerateArray())
-                if (server.TryGetProperty("ping", out var value) && value.TryGetInt32(out int ping) && ping is > 0 and < 2000)
-                    pings.Add(ping);
-        int? result = pings.Count == 0 ? null : pings.Order().ElementAt(pings.Count / 2);
-        lock (PingCache) PingCache[placeId] = (result, DateTime.UtcNow);
-        return result;
+        value = default;
+        return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out value) && value.ValueKind == kind;
     }
 
     private static async Task<JsonDocument> GetJsonAsync(string url, CancellationToken token)
@@ -177,13 +165,5 @@ internal static class RobloxGames
         }
         response.EnsureSuccessStatusCode();
         return JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false));
-    }
-
-    /// <summary>Открывает Roblox Player на нужной игре. В ссылку попадает только число.</summary>
-    internal static void Launch(long placeId)
-    {
-        if (placeId <= 0) throw new ArgumentOutOfRangeException(nameof(placeId));
-        Process.Start(new ProcessStartInfo("roblox://experiences/start?placeId=" +
-            placeId.ToString(System.Globalization.CultureInfo.InvariantCulture)) { UseShellExecute = true });
     }
 }

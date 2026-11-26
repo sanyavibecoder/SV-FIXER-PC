@@ -7,12 +7,22 @@
     <Property Id="ARPNOMODIFY" Value="1" />
     <Icon Id="RonetIcon.ico" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="RonetIcon.ico" />
+    <CustomAction Id="PrepareEngineCache" FileRef="RonetExe" ExeCommand="--prepare-engine-cache"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="ClearEngineCache" FileRef="RonetExe" ExeCommand="--clear-engine-cache"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="PrepareEngineCache" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="ClearEngineCache" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="RonetInstallDir" Name="SV FIXER PC">
         <Component Id="RonetExecutable" Guid="4C8785C0-1541-4AA2-8B75-07BD158B57B1">
           <File Id="RonetExe" Source="!(bindpath.payload)\ronet111.exe" KeyPath="yes">
             <Shortcut Id="RonetStartMenu" Directory="ProgramMenuFolder" Name="SV FIXER PC"
+                      Advertise="yes" WorkingDirectory="RonetInstallDir" Icon="RonetIcon.ico" />
+            <Shortcut Id="RonetDesktop" Directory="DesktopFolder" Name="SV FIXER PC"
                       Advertise="yes" WorkingDirectory="RonetInstallDir" Icon="RonetIcon.ico" />
           </File>
         </Component>

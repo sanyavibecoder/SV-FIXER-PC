@@ -10,6 +10,25 @@ using Ronet.Network;
 if (args.FirstOrDefault() == EngineBroker.Mode)
     return await EngineBroker.RunAsync(args, AppContext.BaseDirectory, AppContext.BaseDirectory);
 
+if (args is ["--process-fixture", var mode])
+{
+    if (mode == "wait")
+    {
+        await Task.Delay(TimeSpan.FromSeconds(30));
+        return 0;
+    }
+    Console.OutputEncoding = Encoding.UTF8;
+    Console.Error.Write(new string('ы', 128 * 1024));
+    Console.Out.Write("Отказано в доступе.");
+    return 5;
+}
+
+if (args is ["--check-engine-cache", var bundledEngine])
+{
+    await EngineCacheChecks.RunAsync(bundledEngine);
+    return 0;
+}
+
 if (args is ["--check-catalog", var package])
 {
     string directory = Path.GetFullPath(package);
@@ -42,19 +61,33 @@ if (args is ["--check-catalog", var package])
 }
 
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+EngineCacheChecks.CheckIdentityAndAccess();
 await CheckDohFallbackAsync(timeout.Token);
-await CheckDnsForwarderAsync(args.Contains("--live-dns"));
+await CheckDnsForwarderAsync();
+await CheckDnsAddressFallbackAsync(timeout.Token);
+await CheckProtectedDnsAsync(timeout.Token);
+CheckDnsPolicy();
+await CheckDnsProcessAsync();
 await CheckProxyAsync(timeout.Token);
 await CheckRoutingAsync(timeout.Token);
+await TcpConnectionRaceChecks.RunAsync(timeout.Token);
 await CheckPortConflictAsync();
 CheckValidation();
 CheckSystemProfile();
+CheckDiscordVoiceProfiles();
 CheckRecovery();
 CheckBypassHealth();
 CheckTelegramBridge();
 CheckRuRoutes();
 await CheckBrokerAsync(timeout.Token);
+ConflictDiagnosticsChecks.Run();
+StrategyTunerChecks.Run();
+YouTubeDiagnosticsChecks.Run();
+JournalChecks.Run();
+RobloxExtensionChecks.Run();
+await DnsRecoveryChecks.RunAsync();
 Console.WriteLine("Network regression checks passed.");
+if (args.Contains("--live-dns")) await CheckLiveDnsForwarderAsync();
 return 0;
 
 static void CheckSystemProfile()
@@ -128,6 +161,76 @@ static void CheckSystemProfile()
         standalone.Validate(adapter, mixture, now) } };
     Check(saved.IsValidated(adapter, mixture, now) && !saved.IsValidated(adapter, youtube[0], now),
         "A profile verified for multiple services must not certify a different service set.");
+}
+
+static void CheckDiscordVoiceProfiles()
+{
+    var profiles = BypassProfiles.Catalog.Concat(new[]
+    {
+        BypassProfiles.Find("mix-7-081")!,
+        BypassProfiles.Find("mix-15-018a")!,
+        BypassProfiles.Find("mix-5-08")!
+    });
+    foreach (var profile in profiles)
+    {
+        bool discord = profile.Targets.HasFlag(BypassTargets.Discord);
+        bool roblox = profile.Targets.HasFlag(BypassTargets.Roblox);
+        string expectedCapture = (discord, roblox) switch
+        {
+            (true, true) => "--wf-udp=443,19294-19344,49152-65535",
+            (true, false) => "--wf-udp=443,19294-19344,50000-65535",
+            (false, true) => "--wf-udp=443,49152-65535",
+            _ => "--wf-udp=443"
+        };
+        Check(profile.Arguments.Single(arg => arg.StartsWith("--wf-udp=", StringComparison.Ordinal)) == expectedCapture,
+            $"{profile.Id}: capture must cover Discord voice ports without duplicating the Roblox range.");
+
+        var legacy = UdpRule(profile, "19294-19344,50000-50100");
+        var extended = UdpRule(profile, "50101-65535");
+        if (!discord)
+        {
+            Check(legacy.Length == 0 && extended.Length == 0, $"{profile.Id}: Discord voice rules must be target-scoped.");
+            continue;
+        }
+        Check(legacy.Contains("--filter-l7=discord,stun") && legacy.Contains("--dpi-desync-fake-stun=ACTIVE_DISCORD_UDP.bin"),
+            $"{profile.Id}: keep STUN and Discord handling on the original voice ports.");
+        Check(extended.Single(arg => arg.StartsWith("--filter-l7=", StringComparison.Ordinal)) == "--filter-l7=discord" &&
+            extended.Contains("--dpi-desync=fake") && extended.Contains("--dpi-desync-fake-discord=ACTIVE_DISCORD_UDP.bin") &&
+            extended.All(arg => !arg.StartsWith("--dpi-desync-any-protocol", StringComparison.Ordinal)),
+            $"{profile.Id}: the additional range must handle Discord IP discovery only.");
+        var excluded = extended.Single(arg => arg.StartsWith("--ipset-exclude-ip=", StringComparison.Ordinal)).Split('=')[1].Split(',');
+        Check(excluded.Contains("192.168.0.0/16") && excluded.Contains("128.116.0.0/17"),
+            $"{profile.Id}: extended Discord rule must exclude LAN and Roblox destinations.");
+        if (roblox)
+            Check(UdpRule(profile, "49152-65535").Contains("--ipset-ip=128.116.0.0/17"),
+                $"{profile.Id}: Roblox keeps its own destination-scoped high-port rule.");
+    }
+
+    static string[] UdpRule(EngineStrategy profile, string ports) => profile.Arguments
+        .SkipWhile(arg => arg != "--filter-udp=" + ports).TakeWhile(arg => arg != "--new").ToArray();
+}
+
+static void CheckDnsPolicy()
+{
+    Check(DnsPolicy.Matches("TR.RbxCdn.com.", "tr.rbxcdn.com") &&
+        !DnsPolicy.Matches("test.tr.rbxcdn.com", "tr.rbxcdn.com"), "An NRPT FQDN must match only the exact host.");
+    Check(DnsPolicy.Matches("tr.rbxcdn.com", ".RbxCdn.com.") &&
+        DnsPolicy.Matches("rbxcdn.com", ".rbxcdn.com") &&
+        !DnsPolicy.Matches("notrbxcdn.com", ".rbxcdn.com"), "NRPT suffixes must match on label boundaries.");
+    Check(DnsPolicy.Matches("tr.rbxcdn.com", ".") && DnsPolicy.Matches("www.youtube.com", "www") &&
+        !DnsPolicy.Matches("www.youtube.com", "ww"), "Default and flat-host prefix rules must match correctly.");
+
+    var local = DnsPolicy.ParseRule("local", new[] { "tr.rbxcdn.com", ".not-a-match.test" }, "8.8.8.8; invalid",
+        "Roblox DNS", "line one\r\nline two");
+    var group = DnsPolicy.ParseRule("group", ".DISCORD.com, unrelated.test", new[] { "2001:db8::53", "2001:db8::53" }, null, null);
+    string[] report = DnsPolicy.Describe(["www.youtube.com", "tr.rbxcdn.com", "discord.com"], [local, group], ["read failure"]);
+    Check(report.Any(line => line.Contains("tr.rbxcdn.com") && line.Contains("local") && line.Contains("8.8.8.8")) &&
+        report.Any(line => line.Contains("discord.com") && line.Contains("group") && line.Contains("2001:db8::53")) &&
+        report.Any(line => line.Contains("line one line two")) && report.Contains("read failure") &&
+        report.All(line => !line.Contains("unrelated.test") && !line.Contains(".not-a-match.test") && !line.Contains("invalid")),
+        "The report must show matching namespaces, source, servers, metadata and partial read errors.");
+    Check(group.Servers.Length == 1 && DnsPolicy.Describe(["www.youtube.com"], [local], []).Length == 2,
+        "DNS server lists must be deduplicated, and unrelated rules must not be reported.");
 }
 
 static async Task CheckDohFallbackAsync(CancellationToken token)
@@ -382,10 +485,122 @@ static async Task CheckBrokerAsync(CancellationToken token)
             await writer.FlushAsync(token);
             var status = JsonSerializer.Deserialize<EngineBroker.Reply>((await reader.ReadLineAsync(token))!)!;
             Check(status.Error is null && status.Strategy is null, "Broker must report its idle status.");
+            Check(status.Dns is { IPv4Listener: false, IPv6Listener: false, Configured: false, Error: null } &&
+                status.Events is { Length: 0 }, "Idle DNS and the event batch must cross the named pipe.");
+
+            await writer.WriteLineAsync("dns-apply".AsMemory(), token);
+            await writer.FlushAsync(token);
+            var dns = JsonSerializer.Deserialize<EngineBroker.Reply>((await reader.ReadLineAsync(token))!)!;
+            Check(dns.Error?.Contains("сначала включи обход", StringComparison.Ordinal) == true &&
+                dns.Dns is { IPv4Listener: false, IPv6Listener: false, Configured: false } && dns.Dns.Error == dns.Error,
+                "A rejected DNS command must preserve the error and leave the reported listener off.");
+
+            await writer.WriteLineAsync("dns-restore".AsMemory(), token);
+            await writer.FlushAsync(token);
+            var restored = JsonSerializer.Deserialize<EngineBroker.Reply>((await reader.ReadLineAsync(token))!)!;
+            Check(restored.Error is null && restored.Strategy is null &&
+                restored.Dns is { IPv4Listener: false, IPv6Listener: false, RestorePending: false, Error: null },
+                "Recovery must work through an idle broker without launching winws or a DNS listener.");
+
+            await writer.WriteLineAsync("ru-apply https://example.ru".AsMemory(), token);
+            await writer.FlushAsync(token);
+            var invalidRoute = JsonSerializer.Deserialize<EngineBroker.Reply>((await reader.ReadLineAsync(token))!)!;
+            Check(invalidRoute.Error?.Contains("доменные имена", StringComparison.Ordinal) == true && invalidRoute.Strategy is null,
+                "The broker must reject malformed domains before applying routes.");
+
+            await writer.WriteLineAsync("ru-apply example.ru".AsMemory(), token);
+            await writer.FlushAsync(token);
+            var idleRoute = JsonSerializer.Deserialize<EngineBroker.Reply>((await reader.ReadLineAsync(token))!)!;
+            Check(idleRoute.Error == "Сначала включи обход." && idleRoute.Strategy is null,
+                "The broker must recognize a valid list and require an active engine.");
         }
         pipe.Disconnect();
         await worker.WaitForExitAsync(token);
         Check(worker.ExitCode == expectedCode, "Broker must validate its parent PID and exit on disconnect.");
+    }
+}
+
+static async Task CheckProtectedDnsAsync(CancellationToken token)
+{
+    var v6Only = new DnsFix.Target("test", "IPv6", null, 8);
+    Check(v6Only.Matches([IPAddress.IPv6Loopback]) && !v6Only.Matches([IPAddress.Loopback]),
+        "An IPv6-only adapter must use ::1 and does not require IPv4.");
+    var dualStack = v6Only with { IPv4 = 8 };
+    Check(dualStack.Matches([IPAddress.Loopback, IPAddress.IPv6Loopback]) &&
+        !dualStack.Matches([IPAddress.Loopback, IPAddress.IPv6Loopback, IPAddress.Parse("1.1.1.1")]),
+        "Protected DNS requires the local servers without a plaintext fallback.");
+
+    using var occupied = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
+        { ExclusiveAddressUse = true };
+    occupied.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+    occupied.Listen(1);
+    int port = ((IPEndPoint)occupied.LocalEndPoint!).Port;
+    try
+    {
+        await using var forwarder = DnsForwarder.Start([], port);
+        throw new Exception("A TCP port conflict must block DoH setup.");
+    }
+    catch (InvalidOperationException error)
+    {
+        Check(error.Message.Contains($"TCP 127.0.0.1:{port}", StringComparison.Ordinal) &&
+            error.Message.Contains("код Windows", StringComparison.Ordinal), "The bind error must include the endpoint and Windows code.");
+    }
+    using var udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ExclusiveAddressUse = true };
+    udp.Bind(new IPEndPoint(IPAddress.Loopback, port));
+    if (Socket.OSSupportsIPv6)
+    {
+        await using var v6Forwarder = DnsForwarder.Start([], port, requireV4: false, requireV6: true);
+        Check(v6Forwarder.HasIPv6 && !v6Forwarder.HasIPv4, "An IPv4 conflict must not prevent an IPv6-only listener.");
+        try
+        {
+            await v6Forwarder.VerifyUpstreamAsync(token);
+            throw new Exception("A bind alone must not pass the upstream check.");
+        }
+        catch (InvalidOperationException error)
+        {
+            Check(error.Message.Contains("Проверка DoH", StringComparison.Ordinal), "The upstream failure must identify the stage.");
+        }
+    }
+
+    var events = new EngineBroker.EventBuffer();
+    for (int i = 0; i < 50; i++) events.Add($"winws: {i}");
+    var exit = new EngineExit("test", 9, "неожиданная остановка", DateTimeOffset.Now, Unexpected: true);
+    var original = new EngineBroker.Reply(null, null, "Отказано в доступе.", Dns: new(false, false, false, true, "test", "код Windows 5"),
+        LastExit: exit, Events: events.Drain());
+    var copy = JsonSerializer.Deserialize<EngineBroker.Reply>(JsonSerializer.Serialize(original));
+    Check(copy is not null && copy.Dns == original.Dns && copy.LastExit == exit && copy.Error == original.Error &&
+        copy.Events is { Length: 48 } && copy.Events[0] == "winws: 2" && events.Drain().Length == 0,
+        "Replies must retain the DNS, exit and error details and deliver each bounded batch of logs once.");
+}
+
+static async Task CheckDnsProcessAsync()
+{
+    var result = await DnsFix.RunProcessAsync(Fixture("output"), TimeSpan.FromSeconds(10), CancellationToken.None);
+    Check(result.Code == 5 && result.Stdout == "Отказано в доступе." && result.Stderr == new string('ы', 128 * 1024),
+        "Both redirected pipes must be drained concurrently and decoded with the configured encoding.");
+    var elapsed = Stopwatch.StartNew();
+    try
+    {
+        await DnsFix.RunProcessAsync(Fixture("wait"), TimeSpan.FromMilliseconds(500), CancellationToken.None);
+        throw new Exception("A child keeping both pipes open must time out.");
+    }
+    catch (TimeoutException)
+    {
+        Check(elapsed.Elapsed < TimeSpan.FromSeconds(5), "Timeout must bound the process and both pipe reads.");
+    }
+
+    static ProcessStartInfo Fixture(string mode)
+    {
+        var info = new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+        };
+        if (Path.GetFileNameWithoutExtension(info.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            info.ArgumentList.Add(typeof(DnsHandler).Assembly.Location);
+        info.ArgumentList.Add("--process-fixture");
+        info.ArgumentList.Add(mode);
+        return info;
     }
 }
 
@@ -461,6 +676,41 @@ static void CheckRuRoutes()
     Check(row.InterfaceIndex == 7 && row.DestinationPrefix.PrefixLength == 16 && row.DestinationPrefix.Prefix.Family == 2, "unexpected route row");
     Check(row.DestinationPrefix.Prefix.V4Address == BitConverter.ToUInt32([5, 3, 0, 0], 0), "prefix must be in network byte order");
     Check(row.NextHop.V4Address == BitConverter.ToUInt32([192, 168, 0, 1], 0), "gateway must be in network byte order");
+
+    var domains = RuRoutes.ParseDomains("Example.RU.\r\nпример.рф, example.ru\twww.sber.ru");
+    Check(domains.SequenceEqual(["example.ru", "www.sber.ru", "xn--e1afmkfd.xn--p1ai"]),
+        "Additional names must be normalized, IDN-encoded and deduplicated.");
+    foreach (string invalid in new[] { "https://example.ru", "example.ru:80", "*.example.ru", "example..ru", "-bad.ru",
+                 "127.0.0.1", "[::1]", "localhost", "example.ru/path", new string('x', 4097),
+                 string.Join('\n', Enumerable.Range(1, 17).Select(i => $"www{i}.example.ru")) })
+    {
+        try { RuRoutes.ParseDomains(invalid); }
+        catch (FormatException) { continue; }
+        throw new InvalidOperationException("Invalid additional domain list was accepted.");
+    }
+    var defaults = RuRoutes.HostsFor([]);
+    var hosts = RuRoutes.HostsFor(domains);
+    Check(defaults.Contains("esia.gosuslugi.ru") && defaults.All(hosts.Contains) && hosts.Count(host => host == "www.sber.ru") == 1 &&
+        hosts.Except(defaults).SequenceEqual(["example.ru", "xn--e1afmkfd.xn--p1ai"]),
+        "Route resolution must retain the default hosts and only add explicitly listed names.");
+    Check(RuRoutes.HostsFor(RuRoutes.ParseDomains(" ")).SequenceEqual(defaults) && !RuRoutes.PublicAddress(IPAddress.Loopback),
+        "Clearing the list must restore the default resolution set, with non-public answers excluded.");
+
+    string directory = Path.Combine(Path.GetTempPath(), "sv-fixer-ru-routes-" + Guid.NewGuid().ToString("N"));
+    var profiles = new Profiles(directory);
+    Check(profiles.Load().RuDirectDomains.Length == 0, "Existing profiles default to no additional domains.");
+    try
+    {
+        profiles.Save(new NetworkProfile(DomainExceptions: ["youtube.com"], RuDirect: false) { RuDirectDomains = domains });
+        var profile = profiles.Load().ForSystemBypass();
+        Check(!profile.RuDirect && profile.RuDirectDomains.SequenceEqual(domains) && profile.DomainExceptions!.SequenceEqual(["youtube.com"]),
+            "Additional direct domains must be persisted independently of bypass exceptions and the activation switch.");
+    }
+    finally
+    {
+        File.Delete(Path.Combine(directory, "network.json"));
+        if (Directory.Exists(directory)) Directory.Delete(directory);
+    }
 }
 
 static void Check(bool condition, string message)
@@ -468,7 +718,7 @@ static void Check(bool condition, string message)
     if (!condition) throw new InvalidOperationException(message);
 }
 
-static async Task CheckDnsForwarderAsync(bool live)
+static async Task CheckDnsForwarderAsync()
 {
     // Offline: every upstream refuses, so the client still gets an answer (SERVFAIL) with its own ID, over UDP and TCP.
     DnsForwarder.Upstream[] dead = [new("dead.invalid", [IPAddress.Loopback])];
@@ -488,14 +738,100 @@ static async Task CheckDnsForwarderAsync(bool live)
         await stream.ReadExactlyAsync(reply);
         Check(reply[0] == 0x43 && reply[1] == 0x21, "The TCP answer must carry the client's ID.");
     }
-    byte[] question = Query("tr.rbxcdn.com", 1);
-    byte[] aliasOnly = [.. question, 0xc0, 0x0c, 0, 5, 0, 1, 0, 0, 0, 60, 0, 2, 0xc0, 0x0c];
-    aliasOnly[2] = 0x81; aliasOnly[3] = 0x80; aliasOnly[7] = 1;
-    Check(DnsForwarder.Incomplete(question, aliasOnly), "A CNAME without an address must count as an incomplete answer.");
-    byte[] withAddress = [.. aliasOnly, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1];
-    withAddress[7] = 2;
-    Check(!DnsForwarder.Incomplete(question, withAddress), "A CNAME followed by an address is a full answer.");
-    if (!live) return;
+}
+
+static async Task CheckDnsAddressFallbackAsync(CancellationToken token)
+{
+    var cloudflare = new DnsForwarder.Upstream("cloudflare.test", []);
+    var google = new DnsForwarder.Upstream("google.test", []);
+    byte[] question = Query("Tr.Rbxcdn.com", 0x1234);
+    byte[] questionOwner = [0xc0, 0x0c];
+    byte[] aliasOwner = [3, (byte)'c', (byte)'d', (byte)'n', 0xc0, 0x0f]; // cdn.Rbxcdn.com
+    byte[] v4 = [192, 0, 2, 10];
+    byte[] v6 = IPAddress.Parse("2001:db8::10").GetAddressBytes();
+    byte[] cname = Record(questionOwner, 5, aliasOwner);
+    byte[] address = Record(aliasOwner, 1, v4);
+    byte[] aaaa = Record(aliasOwner, 28, v6);
+    byte[] unrelated = Record([4, (byte)'n', (byte)'o', (byte)'p', (byte)'e', 0xc0, 0x0f], 1, v4);
+    byte[] soa = Record([0xc0, 0x0f], 6,
+        [0xc0, 0x0f, 0xc0, 0x0f, 0, 0, 0, 1, 0, 0, 0, 60, 0, 0, 0, 60, 0, 0, 0, 60, 0, 0, 0, 30]);
+    List<string> tried = [];
+    bool checkingAssets = false;
+    await using (var forwarder = new DnsForwarder([cloudflare, google], createHandler: upstream =>
+        new DnsReplyHandler(query =>
+        {
+            if (!checkingAssets)
+                return upstream == google ? Reply(query, 0, [Record(questionOwner, 1, v4)]) : Reply(query, 0, []);
+            tried.Add(upstream.Host);
+            return upstream == google ? Reply(query, 0, [], [soa]) : Reply(query, 0, [cname, address]);
+        })))
+    {
+        await forwarder.VerifyUpstreamAsync(token);
+        checkingAssets = true;
+        var answer = await forwarder.AnswerAsync(question);
+        Check(answer?.SequenceEqual(Reply(question, 0, [cname, address])) == true &&
+            tried.SequenceEqual([google.Host, cloudflare.Host]),
+            "Preferred Google NODATA must fall through to the address on the next upstream.");
+        tried.Clear();
+        await forwarder.AnswerAsync(question);
+        Check(tried.SequenceEqual([cloudflare.Host]), "The successful upstream must become preferred.");
+    }
+
+    var aaaaQuestion = Query("Tr.Rbxcdn.com", 0x4567, 28);
+    await CheckFallbackAsync(aaaaQuestion, query => Reply(query, 3, [cname], [soa]),
+        query => Reply(query, 0, [aaaa, cname]), "AAAA must fall through NXDOMAIN and follow a CNAME regardless of record order.");
+    await CheckFallbackAsync(question, query => Reply(query, 0, [cname]),
+        query => Reply(query, 0, [cname, address]), "A CNAME-only answer must not stop fallback.");
+    await CheckFallbackAsync(question, query => Reply(query, 0, [cname, unrelated]),
+        query => Reply(query, 0, [cname, address]), "An unrelated address must not stop fallback.");
+    await CheckFallbackAsync(question, query => Reply(query, 0, [Record(questionOwner, 5, questionOwner)]),
+        query => Reply(query, 0, [cname, address]), "An alias cycle must not stop fallback.");
+    await CheckFallbackAsync(question, _ => Reply(question, 0, [cname, address]),
+        query => Reply(query, 0, [cname, address]), "The upstream response must match the zero wire ID.");
+    await CheckFallbackAsync(question, _ => Reply(Query("bad.rbxcdn.com", 0), 0, [cname, address]),
+        query => Reply(query, 0, [cname, address]), "The upstream response must match the question name.");
+    tried.Clear();
+    await using (var negatives = new DnsForwarder([google, cloudflare], createHandler: upstream => new DnsReplyHandler(query =>
+    {
+        tried.Add(upstream.Host);
+        return upstream == google ? Reply(query, 0, [cname], [soa]) : Reply(query, 3, [], [soa]);
+    })))
+    {
+        byte[]? answer = await negatives.AnswerAsync(question);
+        Check(answer?.SequenceEqual(Reply(question, 0, [cname], [soa])) == true &&
+            tried.SequenceEqual([google.Host, cloudflare.Host]),
+            "When no upstream resolves the name, preserve the first usable negative answer and its TTL.");
+    }
+
+    async Task CheckFallbackAsync(byte[] query, Func<byte[], byte[]> first, Func<byte[], byte[]> second, string message)
+    {
+        tried.Clear();
+        await using var forwarder = new DnsForwarder([google, cloudflare], createHandler: upstream => new DnsReplyHandler(wire =>
+        {
+            tried.Add(upstream.Host);
+            return upstream == google ? first(wire) : second(wire);
+        }));
+        byte[]? answer = await forwarder.AnswerAsync(query);
+        Check(answer?.SequenceEqual(second(query)) == true && DnsForwarder.HasAddressAnswer(query, answer) &&
+            tried.SequenceEqual([google.Host, cloudflare.Host]), message);
+    }
+
+    static byte[] Reply(byte[] query, byte code, byte[][] answers, byte[][]? authority = null)
+    {
+        byte[] reply = [.. query, .. answers.SelectMany(record => record), .. (authority ?? []).SelectMany(record => record)];
+        reply[2] = 0x81;
+        reply[3] = (byte)(0x80 | code);
+        reply[7] = (byte)answers.Length;
+        reply[9] = (byte)(authority?.Length ?? 0);
+        return reply;
+    }
+
+    static byte[] Record(byte[] owner, byte type, byte[] data) =>
+        [.. owner, 0, type, 0, 1, 0, 0, 0, 60, 0, (byte)data.Length, .. data];
+}
+
+static async Task CheckLiveDnsForwarderAsync()
+{
     for (int i = 0; i < DnsForwarder.Upstreams.Length; i++)
     {
         var upstream = DnsForwarder.Upstreams[i];
@@ -505,33 +841,44 @@ static async Task CheckDnsForwarderAsync(bool live)
     }
     // Live: the real DoH servers resolve the names providers break.
     await using var real = DnsForwarder.Start(DnsForwarder.Upstreams, 53532);
+    await real.VerifyUpstreamAsync(CancellationToken.None);
     foreach (string host in new[] { "tr.rbxcdn.com", "www.youtube.com", "discord.com" })
     {
         byte[] answer = await AskUdpAsync(53532, host, 7);
         int count = answer[6] << 8 | answer[7];
-        Check((answer[3] & 15) == 0 && count > 0, $"DoH forwarder did not resolve {host}.");
+        Check(DnsForwarder.HasAddressAnswer(Query(host, 7), answer), $"DoH forwarder did not resolve {host}.");
         Console.WriteLine($"DoH forwarder: {host} -> {count} records");
     }
 
-    static async Task<byte[]> AskUdpAsync(int port, string host, ushort id)
-    {
-        using var udp = new UdpClient(AddressFamily.InterNetwork);
-        udp.Connect(IPAddress.Loopback, port);
-        await udp.SendAsync(Query(host, id));
-        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        return (await udp.ReceiveAsync(wait.Token)).Buffer;
-    }
-
-    static byte[] Query(string host, ushort id)
-    {
-        var bytes = new List<byte> { (byte)(id >> 8), (byte)id, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
-        foreach (string label in host.Split('.')) { bytes.Add((byte)label.Length); bytes.AddRange(Encoding.ASCII.GetBytes(label)); }
-        bytes.AddRange([0, 0, 1, 0, 1]);
-        return [.. bytes];
-    }
 }
 
+static async Task<byte[]> AskUdpAsync(int port, string host, ushort id)
+{
+    using var udp = new UdpClient(AddressFamily.InterNetwork);
+    udp.Connect(IPAddress.Loopback, port);
+    await udp.SendAsync(Query(host, id));
+    using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+    return (await udp.ReceiveAsync(wait.Token)).Buffer;
+}
 
+static byte[] Query(string host, ushort id, byte type = 1)
+{
+    var bytes = new List<byte> { (byte)(id >> 8), (byte)id, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
+    foreach (string label in host.Split('.')) { bytes.Add((byte)label.Length); bytes.AddRange(Encoding.ASCII.GetBytes(label)); }
+    bytes.AddRange([0, 0, type, 0, 1]);
+    return [.. bytes];
+}
+
+sealed class DnsReplyHandler(Func<byte[], byte[]> reply) : HttpMessageHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        var query = await request.Content!.ReadAsByteArrayAsync(token);
+        var content = new ByteArrayContent(reply(query));
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/dns-message");
+        return new(HttpStatusCode.OK) { Content = content };
+    }
+}
 
 sealed class DnsHandler(bool valid) : HttpMessageHandler
 {

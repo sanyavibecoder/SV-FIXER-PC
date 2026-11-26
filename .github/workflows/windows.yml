@@ -1,6 +1,14 @@
 name: Windows build
 
-on: [push, pull_request]
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -12,9 +20,13 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - run: dotnet build desktop/ronet111.csproj -c Release -warnaserror
       - run: dotnet build tools/ronet-probe/ronet-probe.csproj -c Release -warnaserror
       - run: dotnet run --project tests/Ronet.Network.Tests/Ronet.Network.Tests.csproj -c Release
+      - run: node --test tests/roblox-extension/servers.test.cjs
       - run: dotnet run --project tests/Ronet.Network.Tests/Ronet.Network.Tests.csproj -c Release -- --check-catalog desktop/bin/Release/net10.0-windows/zapret
       - run: ./installer/build.ps1
         shell: pwsh

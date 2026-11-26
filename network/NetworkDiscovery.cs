@@ -10,12 +10,14 @@ public sealed record Adapter(string Id, string Name, int? IPv4, int? IPv6,
 {
     public int? Index(AddressFamily family) => family == AddressFamily.InterNetwork ? IPv4 : IPv6;
     internal string DnsSignature { get; init; } = "";
-    internal string Signature => $"{NetworkKey}|{string.Join(',', Addresses)}|{IPv4}/{IPv6}|{DnsSignature}";
+    internal string PathSignature => $"{NetworkKey}|{string.Join(',', Addresses)}|{IPv4}/{IPv6}";
+    internal string Signature => $"{PathSignature}|{DnsSignature}";
 }
 
 public sealed record NetworkSnapshot(IReadOnlyList<Adapter> DirectAdapters, Adapter? Direct, Adapter? Happ)
 {
-    public string Signature => $"{Direct?.Signature}|{Happ?.Signature}|{BestIPv4}/{BestIPv6}|{HasActiveTunnel}";
+    public string PathSignature => $"{Direct?.PathSignature}|{Happ?.PathSignature}|{BestIPv4}/{BestIPv6}|{HasActiveTunnel}";
+    public string Signature => $"{PathSignature}|{Direct?.DnsSignature}|{Happ?.DnsSignature}";
     internal long Generation { get; init; }
     internal uint BestIPv4 { get; init; }
     internal uint BestIPv6 { get; init; }
@@ -74,7 +76,7 @@ public static class NetworkDiscovery
         var transition = active.Where(item => IsTransition(item.Interface)).ToArray();
         if (transition.Any(item => item.Adapter.IPv6 == bestV6)) bestV6 = 0;
         var direct = active.Where(item =>
-                (item.Interface.NetworkInterfaceType is NetworkInterfaceType.Wireless80211
+                !IsTunnel(item.Interface) && (item.Interface.NetworkInterfaceType is NetworkInterfaceType.Wireless80211
                     or NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet
                     or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.FastEthernetT) &&
                 item.Adapter.Gateways.Length > 0 && item.Adapter.Addresses.Length > 0)
@@ -88,13 +90,17 @@ public static class NetworkDiscovery
         {
             BestIPv4 = bestV4,
             BestIPv6 = bestV6,
-            Tunnels = active.Where(item => !IsTransition(item.Interface) && item.Interface.NetworkInterfaceType is
-                    NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp ||
-                    item.Interface.Description.Contains("Wintun", StringComparison.OrdinalIgnoreCase) ||
-                    item.Interface.Description.Contains("WireGuard", StringComparison.OrdinalIgnoreCase))
+            Tunnels = active.Where(item => IsTunnel(item.Interface))
                 .Select(item => $"{item.Interface.Name} ({item.Interface.Description})").Order().ToArray()
         };
     }
+
+    private static bool IsTunnel(NetworkInterface adapter) => !IsTransition(adapter) &&
+        (adapter.NetworkInterfaceType is NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp ||
+            adapter.Name.Equals("happ-xray", StringComparison.OrdinalIgnoreCase) ||
+            adapter.Description.StartsWith("TAP-Windows Adapter", StringComparison.OrdinalIgnoreCase) ||
+            adapter.Description.Contains("Wintun", StringComparison.OrdinalIgnoreCase) ||
+            adapter.Description.Contains("WireGuard", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsTransition(NetworkInterface adapter) =>
         new[] { "Teredo", "ISATAP", "6to4" }.Any(name =>

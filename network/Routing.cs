@@ -101,6 +101,8 @@ public sealed class Routing
     internal async Task<(Socket Socket, string Route)> ConnectAsync(string host, CancellationToken token)
     {
         var network = Snapshot;
+        if (profile.RuDirect && RuRoutes.DirectHost(host))
+            return await ConnectRoutesAsync([network.Direct], "Российские сайты", host, token, network.Generation).ConfigureAwait(false);
         string service = ServiceFor(host);
         bool preferHapp = service switch
         {
@@ -164,68 +166,23 @@ public sealed class Routing
             try { addresses = await dns.ResolveAsync(route, host, dnsBudget.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
-                throw new RouteException(ProbeStage.Dns, Failure.Timeout, $"Истекло время разрешения имени ({DnsDescription}).");
+                throw new RouteException(ProbeStage.Dns, Failure.Timeout, $"Истекло время разрешения имени {host} ({DnsDescription}).");
             }
             catch (Exception error) when (error is SocketException or IOException or ArgumentException)
             {
                 token.ThrowIfCancellationRequested();
                 bool timeout = error.InnerException is TimeoutException || error is SocketException { SocketErrorCode: SocketError.TimedOut };
                 throw new RouteException(ProbeStage.Dns, timeout ? Failure.Timeout : Failure.Dns,
-                    $"{DnsDescription} · {error.Message}", error);
+                    $"{host} · {DnsDescription} · {error.Message}", error);
             }
         }
         if (addresses.Length == 0)
-            throw new RouteException(ProbeStage.Dns, Failure.Dns, $"{DnsDescription} не вернул подходящих адресов.");
+            throw new RouteException(ProbeStage.Dns, Failure.Dns, $"{DnsDescription} не вернул подходящих адресов для {host}.");
 
-        using var tcpBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
-        tcpBudget.CancelAfter(TimeSpan.FromSeconds(5));
-        var attempts = addresses.Distinct().GroupBy(address => address.AddressFamily)
-            .SelectMany(group => group.Take(4).Select((address, index) => (address, index)))
-            .OrderBy(item => item.index)
-            .Select((item, index) => TryAddressAsync(item.address, index)).ToList();
-        Socket? winner = null;
-        List<SocketException> errors = [];
-        try
-        {
-            while (attempts.Count > 0)
-            {
-                var complete = await Task.WhenAny(attempts).ConfigureAwait(false);
-                attempts.Remove(complete);
-                var (socket, error) = await complete.ConfigureAwait(false);
-                if (socket is not null)
-                {
-                    winner = socket;
-                    return socket;
-                }
-                if (error is not null) errors.Add(error);
-            }
-            token.ThrowIfCancellationRequested();
-            bool timeout = tcpBudget.IsCancellationRequested || errors.Any(error => error.SocketErrorCode == SocketError.TimedOut);
-            bool refused = errors.Count > 0 && errors.All(error => error.SocketErrorCode == SocketError.ConnectionRefused);
-            throw new RouteException(ProbeStage.Tcp, timeout ? Failure.Timeout : refused ? Failure.Refused : Failure.Unknown,
-                timeout ? "Истекло время TCP-подключения." : errors.LastOrDefault()?.Message ?? "TCP-подключение не установлено.");
-        }
-        finally
-        {
-            await tcpBudget.CancelAsync().ConfigureAwait(false);
-            foreach (var attempt in attempts)
-            {
-                var (socket, _) = await attempt.ConfigureAwait(false);
-                if (socket != winner) socket?.Dispose();
-            }
-        }
-
-        async Task<(Socket?, SocketException?)> TryAddressAsync(IPAddress address, int position)
-        {
-            try
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(position * 250), tcpBudget.Token).ConfigureAwait(false);
-                return (await InterfaceSocket.ConnectAsync(route.Index(address.AddressFamily)!.Value, address, port,
-                    tcpBudget.Token).ConfigureAwait(false), null);
-            }
-            catch (SocketException error) { return (null, error); }
-            catch (OperationCanceledException) when (tcpBudget.IsCancellationRequested) { return (null, null); }
-        }
+        return await TcpConnectionRace.ConnectAsync(host, port, addresses,
+            (address, destinationPort, cancellation) => InterfaceSocket.ConnectAsync(
+                route.Index(address.AddressFamily)!.Value, address, destinationPort, cancellation),
+            token).ConfigureAwait(false);
     }
 
     private static string ServiceFor(string host) => host.ToLowerInvariant() switch

@@ -15,9 +15,12 @@ public static class BypassProfiles
     internal const string DiscordUdp = "ACTIVE_DISCORD_UDP.bin";
     internal const string Stun = "stun.bin";
     internal const string Sferum = "tls_clienthello_www_sferum_ru.bin";
-    private const string Voice = "19294-19344,50000-50100";
+    private const string VoiceLow = "19294-19344";
+    private const string Voice = VoiceLow + ",50000-50100";
+    private const string VoiceExtended = "50101-65535";
     private const string DiscordTls = "2053,2083,2087,2096,8443";
     private const string Game = "49152-65535";
+    private const string RobloxNetwork = "128.116.0.0/17";
     private const string LocalNetworks = "--ipset-exclude-ip=0.0.0.0/8,10.0.0.0/8,127.0.0.0/8,169.254.0.0/16," +
         "172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,224.0.0.0/4,::1/128,fc00::/7,fe80::/10,ff00::/8";
     public const int ExceptionLimit = 512;
@@ -143,8 +146,10 @@ public static class BypassProfiles
     {
         bool discord = targets.HasFlag(BypassTargets.Discord);
         bool games = targets.HasFlag(BypassTargets.Roblox);
+        // Roblox's capture already includes the high Discord ports.
+        string voiceCapture = discord ? "," + VoiceLow + (games ? "" : ",50000-65535") : "";
         return ["--wf-tcp=80,443" + (discord ? "," + DiscordTls : "") +
-            (games ? ",49152-65535" : ""), "--wf-udp=443" + (discord ? "," + Voice : "") + (games ? "," + Game : "")];
+            (games ? "," + Game : ""), "--wf-udp=443" + voiceCapture + (games ? "," + Game : "")];
     }
 
     private static EngineStrategy Build(BypassTargets targets, string family)
@@ -209,6 +214,9 @@ public static class BypassProfiles
             args.AddRange(["--filter-udp=" + Voice, "--filter-l7=discord,stun", "--dpi-desync=fake",
                 "--dpi-desync-fake-discord=" + DiscordUdp, "--dpi-desync-fake-stun=" + DiscordUdp,
                 "--dpi-desync-repeats=6", "--new"]);
+            // Discord's voice server provides the UDP port. Extend IP discovery only because STUN is shared.
+            args.AddRange(["--filter-udp=" + VoiceExtended, "--filter-l7=discord", "--dpi-desync=fake",
+                "--dpi-desync-fake-discord=" + DiscordUdp, "--dpi-desync-repeats=6", "--new"]);
             args.AddRange(["--filter-tcp=" + DiscordTls, "--hostlist-domains=discord.media",
                 ..(google.Length != 0 ? google.Skip(1) : tls), "--new"]);
             files.Add(DiscordUdp);
@@ -224,7 +232,7 @@ public static class BypassProfiles
         if (games)
         {
             // Restrict this experimental rule to the verified Roblox IPv4 allocation.
-            const string roblox = "--ipset-ip=128.116.0.0/17";
+            const string roblox = "--ipset-ip=" + RobloxNetwork;
             args.AddRange(["--new", "--filter-tcp=" + Game, roblox, "--dpi-desync=multisplit",
                 "--dpi-desync-any-protocol=1", "--dpi-desync-cutoff=n3", "--dpi-desync-split-pos=1",
                 "--new", "--filter-udp=" + Game, roblox, "--dpi-desync=fake", "--dpi-desync-any-protocol=1",
@@ -232,7 +240,9 @@ public static class BypassProfiles
         }
         // Give every per-flow rule the same destination safety boundary.
         var guarded = args.SelectMany(arg => arg.StartsWith("--filter-tcp=", StringComparison.Ordinal) ||
-            arg.StartsWith("--filter-udp=", StringComparison.Ordinal) ? new[] { arg, LocalNetworks } : [arg]).ToArray();
+            arg.StartsWith("--filter-udp=", StringComparison.Ordinal)
+                ? new[] { arg, arg == "--filter-udp=" + VoiceExtended ? LocalNetworks + "," + RobloxNetwork : LocalNetworks }
+                : [arg]).ToArray();
         return new($"{family}-{(int)targets}", EngineManager.WinwsVersion, Array.AsReadOnly(guarded), files.AsReadOnly(),
             "HTTP, TLS, QUIC" + (discord ? ", Discord UDP" : "") + (games ? ", Roblox TCP/UDP IPv4" : ""),
             games ? "Игровой режим Roblox экспериментальный. Проверьте вход в игру вручную." :

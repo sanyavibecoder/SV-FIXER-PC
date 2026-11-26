@@ -27,6 +27,8 @@ public sealed class Diagnostics(Routing routing)
     public const string RobloxAssets = "Roblox · ресурсы";
     public const string DiscordGateway = "Discord · Gateway API";
     public const string TelegramWeb = "Telegram · сайт";
+    private const string YouTubeWatchPage = "YouTube · страница видео";
+    private const string FreshMediaUrl = "Откройте F12 → Сеть в браузере, обновите страницу и скопируйте URL свежего запроса videoplayback с типом video/ или параметром mime=video.";
     private const int MediaBytes = 32 * 1024;
     // The markers checked below sit in the page head, so the rest of a large page is not downloaded.
     private const int MaxPage = 768 * 1024;
@@ -126,25 +128,25 @@ public sealed class Diagnostics(Routing routing)
                 ? CheckEndpointAsync(YouTubeQuic, new Uri("https://www.youtube.com/"), MaxPage,
                     IsYouTubePage, http3: true)
                 : Task.FromResult(Unchecked(YouTubeQuic, route, "HTTP/3 доступен для отдельной проверки на совместимой системе."));
-            var site = await siteCheck.ConfigureAwait(false);
             ProbeResult media;
-            if (watch is null || !IsVideoUrl(watch))
-                media = Unchecked(YouTubeMedia, route, "Укажите ссылку на видео или свежий URL медиазапроса.");
-            else if (IsMediaUrl(watch))
-                media = await CheckMediaAsync(watch).ConfigureAwait(false);
+            var video = watch is null ? null : NormalizeVideoUrl(watch);
+            if (video is null)
+                media = Unchecked(YouTubeMedia, route, "Укажите ссылку на видео или свежий URL запроса видеопотока.");
+            else if (IsMediaUrl(video))
+                media = await CheckMediaAsync(video).ConfigureAwait(false);
             else
             {
                 Uri[] mediaUrls = [];
-                var page = await CheckEndpointAsync("YouTube · страница видео", watch, MaxPage,
-                    (_, body) => (mediaUrls = FindMediaUrls(body).Distinct().Take(mediaBytes > MediaBytes ? 2 : 1).ToArray()).Length > 0)
+                var page = await CheckEndpointAsync(YouTubeWatchPage, video, MaxPage,
+                    (_, body) => (mediaUrls = SelectYouTubeVideoUrls(body, mediaBytes > MediaBytes ? 2 : 1)).Length > 0)
                     .ConfigureAwait(false);
                 media = page.Passed
                     ? await CheckMediaUrlsAsync(mediaUrls).ConfigureAwait(false)
-                    : page.Stage == ProbeStage.Content
-                        ? Unchecked(YouTubeMedia, route, "Страница не предоставила прямой URL медиа. Вставьте свежий запрос videoplayback из вкладки «Сеть» браузера.")
-                        : page with { Scenario = YouTubeMedia, Reason = "Страница видео · " + page.Reason };
+                    : Unchecked(YouTubeMedia, route, page.Unmeasured ? page.Reason :
+                        (page.Failure == Failure.Content ? "Со страницы не удалось получить прямой URL видеопотока." :
+                            "Не удалось получить страницу видео. " + page.Reason) + " " + FreshMediaUrl);
             }
-            return [site, ..await tlsChecks.ConfigureAwait(false), await quicCheck.ConfigureAwait(false), media, Unchecked("YouTube · устойчивое воспроизведение", route,
+            return [await siteCheck.ConfigureAwait(false), ..await tlsChecks.ConfigureAwait(false), await quicCheck.ConfigureAwait(false), media, Unchecked("YouTube · устойчивое воспроизведение", route,
                 "Откройте видео в браузере, воспроизведите 2 минуты и проверьте перемотку.")];
 
             static bool IsYouTubePage(HttpResponseMessage response, ReadOnlyMemory<byte> body) =>
@@ -154,18 +156,24 @@ public sealed class Diagnostics(Routing routing)
             async Task<ProbeResult> CheckMediaUrlsAsync(Uri[] urls)
             {
                 var samples = await Task.WhenAll(urls.Select(CheckMediaAsync)).ConfigureAwait(false);
-                return samples.FirstOrDefault(sample => !sample.Passed) ?? samples[0] with
-                {
-                    Elapsed = TimeSpan.FromTicks((long)samples.Average(sample => sample.Elapsed.Ticks)),
-                    Reason = $"Проверено медиапотоков: {samples.Length}, по {mediaBytes} байт."
-                };
+                return AggregateYouTubeVideoSamples(samples, mediaBytes);
             }
 
-            Task<ProbeResult> CheckMediaAsync(Uri uri) => CheckEndpointAsync(YouTubeMedia, uri, mediaBytes,
-                (response, body) => body.Length >= mediaBytes && response.Content.Headers.ContentType?.MediaType
-                    is { } type && (type.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ||
-                                    type.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)),
-                range: true);
+            async Task<ProbeResult> CheckMediaAsync(Uri uri)
+            {
+                string? type = MediaUrlType(uri);
+                if (IsAudioType(type))
+                    return Unchecked(YouTubeMedia, route, "Этот запрос относится к аудиопотоку. " + FreshMediaUrl);
+                if (long.TryParse(QueryValue(uri, "expire"), out long expiry) && expiry <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+                    return Unchecked(YouTubeMedia, route, "Срок действия URL медиазапроса истёк. " + FreshMediaUrl);
+
+                var sample = await CheckEndpointAsync(YouTubeMedia, uri, mediaBytes,
+                    (_, body) => body.Length >= mediaBytes, range: true).ConfigureAwait(false);
+                // With no video hint, only a response with video headers identifies a failed video transfer.
+                if (!IsVideoType(type) && !sample.Passed && !sample.Unmeasured && sample.Stage != ProbeStage.Transfer)
+                    return Unchecked(YouTubeMedia, route, "Тип потока не подтверждён. " + sample.Reason + " " + FreshMediaUrl);
+                return sample;
+            }
         }
 
         async Task<ProbeResult[]> RobloxAsync()
@@ -214,13 +222,67 @@ public sealed class Diagnostics(Routing routing)
         }
     }
 
-    public static bool IsVideoUrl(Uri uri) => IsMediaUrl(uri) || (SafeHttps(uri, "youtube.com") &&
-        uri.AbsolutePath == "/watch" && uri.Query.Contains("v=", StringComparison.Ordinal));
+    public static bool IsVideoUrl(Uri uri) => NormalizeVideoUrl(uri) is not null;
+
+    internal static Uri? NormalizeVideoUrl(Uri uri)
+    {
+        if (IsMediaUrl(uri)) return uri;
+        string? id = null;
+        if (SafeHttps(uri, "youtu.be")) id = uri.AbsolutePath.TrimStart('/');
+        else if (SafeHttps(uri, "youtube.com"))
+        {
+            if (uri.AbsolutePath == "/watch") id = QueryValue(uri, "v");
+            else if (uri.AbsolutePath.Split('/') is ["", "shorts" or "live", var pathId]) id = pathId;
+        }
+        return id is { Length: 11 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
+            ? new Uri($"https://www.youtube.com/watch?v={id}") : null;
+    }
+
+    private static string? QueryValue(Uri uri, string name) => uri.Query.TrimStart('?').Split('&')
+        .FirstOrDefault(parameter => parameter.StartsWith(name + "=", StringComparison.Ordinal))?[(name.Length + 1)..];
+
+    private static string? MediaUrlType(Uri uri) => QueryValue(uri, "mime") is { } value ? Uri.UnescapeDataString(value) : null;
+    private static bool IsAudioType(string? type) => type?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true;
+    private static bool IsVideoType(string? type) => type?.StartsWith("video/", StringComparison.OrdinalIgnoreCase) == true;
 
     private static bool IsMediaUrl(Uri uri) => SafeHttps(uri, "googlevideo.com") && uri.AbsolutePath == "/videoplayback";
 
-    private static string DnsHint(string host, SocketException error) =>
-        $"DNS не вернул адрес {host} ({error.Message.TrimEnd('.')}). Похоже, DNS провайдера ломает имя: включите «Защищённый DNS».";
+    internal static string? YouTubeMediaUnavailable(HttpResponseMessage response, int limit)
+    {
+        if (!response.IsSuccessStatusCode)
+            return $"HTTP {(int)response.StatusCode} · CDN не предоставил медиапоток. " + FreshMediaUrl;
+
+        var headers = response.Content.Headers;
+        string? type = headers.ContentType?.MediaType;
+        if (IsAudioType(type)) return "CDN вернул аудиопоток. " + FreshMediaUrl;
+        if (!IsVideoType(type)) return "CDN не подтвердил тип видеопотока. " + FreshMediaUrl;
+        if (headers.ContentLength is long length && length < limit ||
+            headers.ContentRange is { From: long from, To: long to } && to - from < limit - 1)
+            return $"Медиазапрос вернул слишком короткий диапазон для проверки ({limit} байт). " + FreshMediaUrl;
+        return null;
+    }
+
+    private static async Task<IPAddress[]> ResolveSystemAsync(string host, CancellationToken token)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var addresses = await Dns.GetHostAddressesAsync(host, budget.Token).ConfigureAwait(false);
+            if (addresses.Length != 0) return addresses;
+            throw new RouteException(ProbeStage.Dns, Failure.Dns, $"Системный DNS не вернул адрес {host}.");
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new RouteException(ProbeStage.Dns, Failure.Timeout, $"Истекло время разрешения имени {host} (системный DNS).");
+        }
+        catch (SocketException error)
+        {
+            token.ThrowIfCancellationRequested();
+            throw new RouteException(ProbeStage.Dns, error.SocketErrorCode == SocketError.TimedOut ? Failure.Timeout : Failure.Dns,
+                $"Системный DNS не вернул адрес {host} ({error.SocketErrorCode}). В отчёте поддержки сравните ответы системного DNS, локального DoH и внешних DoH-серверов.", error);
+        }
+    }
 
     public static ProbeResult Unchecked(string scenario, string route, string reason) =>
         new(scenario, route, ProbeStage.Transfer, Failure.None, TimeSpan.Zero, DateTimeOffset.UtcNow, reason);
@@ -233,6 +295,7 @@ public sealed class Diagnostics(Routing routing)
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(stop);
         budget.CancelAfter(TimeSpan.FromSeconds(16));
         ProbeStage stage = http3 ? ProbeStage.Quic : proxy is null ? ProbeStage.Tcp : ProbeStage.Proxy;
+        string? destination = null;
         SslPolicyErrors certificate = SslPolicyErrors.None;
         using var handler = new SocketsHttpHandler
         {
@@ -260,29 +323,18 @@ public sealed class Diagnostics(Routing routing)
             {
                 Socket socket = await routing.ConnectOnAsync(adapter, context.DnsEndPoint.Host,
                     context.DnsEndPoint.Port, token).ConfigureAwait(false);
-                stage = ProbeStage.Tls;
-                return new NetworkStream(socket, ownsSocket: true);
+                return Connected(socket);
             };
         else if (proxy is null && !http3)
-            // Same connection as the default handler, but it tells a TCP failure from a reset during the TLS handshake.
             handler.ConnectCallback = async (context, token) =>
             {
-                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-                try { await socket.ConnectAsync(context.DnsEndPoint, token).ConfigureAwait(false); }
-                catch (SocketException error) when (error.SocketErrorCode is SocketError.HostNotFound or
-                    SocketError.NoData or SocketError.TryAgain)
-                {
-                    // ConnectAsync resolves the name itself, so a DNS failure lands here and not as NameResolutionError.
-                    socket.Dispose();
-                    throw new RouteException(ProbeStage.Dns, Failure.Dns, DnsHint(context.DnsEndPoint.Host, error));
-                }
-                catch
-                {
-                    socket.Dispose();
-                    throw;
-                }
-                stage = ProbeStage.Tls;
-                return new NetworkStream(socket, ownsSocket: true);
+                stage = ProbeStage.Dns;
+                string host = context.DnsEndPoint.Host;
+                var addresses = await ResolveSystemAsync(host, token).ConfigureAwait(false);
+                stage = ProbeStage.Tcp;
+                var socket = await TcpConnectionRace.ConnectAsync(host, context.DnsEndPoint.Port, addresses,
+                    TcpConnectionRace.ConnectSystemAsync, token).ConfigureAwait(false);
+                return Connected(socket, addresses[0]);
             };
         using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
@@ -292,14 +344,21 @@ public sealed class Diagnostics(Routing routing)
             request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
         }
         request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36");
-        if (range) request.Headers.Range = new(0, limit - 1);
+        if (range)
+        {
+            request.Version = HttpVersion.Version20;
+            request.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+            request.Headers.Range = new(0, limit - 1);
+        }
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token)
                 .ConfigureAwait(false);
             string status = $"HTTP {(int)response.StatusCode}";
+            if (range && YouTubeMediaUnavailable(response, limit) is { } unavailable)
+                return Result(ProbeStage.Transfer, Failure.None, unavailable);
             if (!response.IsSuccessStatusCode)
-                return Result(ProbeStage.Http, Failure.Http, status + " " + response.ReasonPhrase);
+                return Result(ProbeStage.Http, Failure.Http, scenario == YouTubeWatchPage ? status : status + " " + response.ReasonPhrase);
 
             stage = range ? ProbeStage.Transfer : ProbeStage.Content;
             using var stream = await response.Content.ReadAsStreamAsync(budget.Token).ConfigureAwait(false);
@@ -310,7 +369,7 @@ public sealed class Diagnostics(Routing routing)
                 int bytes = await stream.ReadAtLeastAsync(body.AsMemory(0, limit), limit, false, budget.Token).ConfigureAwait(false);
                 if (!verify(response, body.AsMemory(0, bytes)))
                     return Result(stage, Failure.Content, $"{status} · ожидаемое содержимое не подтверждено ({bytes} байт).");
-                return Result(ProbeStage.Complete, Failure.None, $"{status} · {bytes} байт");
+                return Result(ProbeStage.Complete, Failure.None, $"{status} · {bytes} байт" + (range ? " видео по TCP" : ""));
             }
             finally { ArrayPool<byte>.Shared.Return(body); }
         }
@@ -349,11 +408,45 @@ public sealed class Diagnostics(Routing routing)
             return Result(stage, Failure.Unknown, error.GetBaseException().Message);
         }
 
-        ProbeResult Result(ProbeStage at, Failure failure, string reason) =>
-            new(scenario, route, at, failure, timer.Elapsed, DateTimeOffset.UtcNow, reason);
+        ProbeResult Result(ProbeStage at, Failure failure, string reason)
+        {
+            if ((range || scenario == YouTubeWatchPage) && url.Query.Length > 1)
+                reason = reason.Replace(url.AbsoluteUri, url.IdnHost, StringComparison.Ordinal)
+                    .Replace(url.Query[1..], "[скрыто]", StringComparison.Ordinal);
+            return new(scenario, route, at, failure, timer.Elapsed, DateTimeOffset.UtcNow,
+                destination is null ? reason : $"{reason} · {destination}");
+        }
+
+        NetworkStream Connected(Socket socket, IPAddress? preferred = null)
+        {
+            if (socket.RemoteEndPoint is IPEndPoint remote)
+            {
+                string family = remote.AddressFamily == AddressFamily.InterNetwork ? "IPv4" : "IPv6";
+                string fallback = preferred is not null && !preferred.Equals(remote.Address) ? " · резервный адрес" : "";
+                destination = $"{url.IdnHost} · {family} {remote}{fallback}";
+            }
+            stage = ProbeStage.Tls;
+            return new NetworkStream(socket, ownsSocket: true);
+        }
     }
 
     private static string Text(ReadOnlyMemory<byte> body) => Encoding.UTF8.GetString(body.Span);
+
+    internal static Uri[] SelectYouTubeVideoUrls(ReadOnlyMemory<byte> body, int limit)
+    {
+        var sources = FindMediaUrls(body).Distinct().Select(uri => (Uri: uri, Type: MediaUrlType(uri))).ToArray();
+        var videos = sources.Where(source => IsVideoType(source.Type)).Take(limit).Select(source => source.Uri).ToArray();
+        return videos.Length > 0 ? videos : sources.Where(source => !IsAudioType(source.Type))
+            .Take(limit).Select(source => source.Uri).ToArray();
+    }
+
+    internal static ProbeResult AggregateYouTubeVideoSamples(ProbeResult[] samples, int mediaBytes) =>
+        samples.FirstOrDefault(sample => !sample.Passed && !sample.Unmeasured) ??
+        samples.FirstOrDefault(sample => sample.Unmeasured) ?? samples[0] with
+        {
+            Elapsed = TimeSpan.FromTicks((long)samples.Average(sample => sample.Elapsed.Ticks)),
+            Reason = $"Загружено по TCP фрагментов видео: {samples.Length}, по {mediaBytes} байт."
+        };
 
     private static IEnumerable<Uri> FindMediaUrls(ReadOnlyMemory<byte> body)
     {

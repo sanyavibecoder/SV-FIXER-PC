@@ -1,13 +1,16 @@
 [CmdletBinding()]
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string] $Version = '1.8.7',
+    [ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+\z')]
+    [string] $Version,
     [string] $OutputDirectory,
     [string] $WixPath
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+if (!$PSBoundParameters.ContainsKey('Version')) {
+    $Version = & (Join-Path $PSScriptRoot 'get-project-version.ps1')
+}
 if (!$OutputDirectory) {
     $OutputDirectory = Join-Path $projectRoot 'artifacts/installers'
 }

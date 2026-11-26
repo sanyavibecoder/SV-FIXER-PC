@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 
 namespace ronet111;
 
@@ -61,6 +62,8 @@ internal static class SingleInstance
 
     public static void ShowRunning() => Signal(ShowName);
 
+    internal static bool RequestQuit() => SignalEvent(QuitName);
+
     /// <summary>Просит запущенную копию выйти и ждёт до 30 секунд, пока она остановит обход и закроется.</summary>
     public static bool CloseRunning()
     {
@@ -82,14 +85,15 @@ internal static class SingleInstance
 
     private static bool Signal(string name)
     {
-        try
-        {
-            if (!EventWaitHandle.TryOpenExisting(name, out var handle)) return false;
-            AllowSetForegroundWindow(-1); // ASFW_ANY: запущенная копия сможет вынести окно на передний план
-            using (handle) handle.Set();
-            return true;
-        }
+        try { return SignalEvent(name); }
         catch (UnauthorizedAccessException) { return false; }
+    }
+
+    private static bool SignalEvent(string name)
+    {
+        if (!EventWaitHandleAcl.TryOpenExisting(name, EventWaitHandleRights.Modify, out var handle)) return false;
+        AllowSetForegroundWindow(-1); // ASFW_ANY: запущенная копия сможет вынести окно на передний план
+        using (handle) return handle.Set();
     }
 
     [DllImport("user32.dll")]

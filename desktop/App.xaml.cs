@@ -92,6 +92,29 @@ public partial class App : Application
         // Hardware rendering maps the GPU drivers into the process (over 100 MB on NVIDIA + Intel laptops).
         // Nothing animates at rest anymore, so the software renderer costs no CPU and keeps memory near 50 MB.
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        if (e.Args is ["--prepare-engine-cache"] or ["--clear-engine-cache"])
+        {
+            brokerMode = true;
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            int code = 2;
+            if (Environment.IsPrivilegedProcess)
+            {
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    if (e.Args[0] == "--prepare-engine-cache")
+                        await EngineBroker.PrepareEngineCacheAsync(BundledEngine, EngineLauncher, portableLauncher: false,
+                            message => Trace.WriteLine(message), timeout.Token);
+                    else
+                        await EngineBroker.ClearEngineCacheAsync(EngineLauncher, portableLauncher: false,
+                            message => Trace.WriteLine(message), timeout.Token);
+                    code = 0;
+                }
+                catch (Exception error) { Trace.WriteLine(error); }
+            }
+            Shutdown(code);
+            return;
+        }
         if (e.Args.FirstOrDefault() == EngineBroker.Mode)
         {
             brokerMode = true;
@@ -133,7 +156,7 @@ public partial class App : Application
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             if (!SingleInstance.IsRunning || (Dialog.Ask("SV FIXER PC сейчас запущен. Закрыть его и удалить?", "Удаление SV FIXER PC")
                 && SingleInstance.CloseRunning()))
-                Installation.Uninstall();
+                await Installation.UninstallAsync();
             Shutdown(0);
             return;
         }
@@ -150,7 +173,7 @@ public partial class App : Application
         }
         else if (launcher is not null)
         {
-            Installation.CleanupOld();
+            Installation.CleanupOld(launcher);
         }
 
         // Повторный запуск (ярлык, exe) не плодит второе окно и второй значок: показываем уже запущенную копию.
@@ -162,67 +185,109 @@ public partial class App : Application
         }
 
         ShutdownMode = ShutdownMode.OnMainWindowClose;
-        var window = new MainWindow();
-        MainWindow = window;
-        SingleInstance.Listen(() => Dispatcher.BeginInvoke(window.ShowFromOutside), () => Dispatcher.BeginInvoke(window.QuitFromOutside));
-        window.Show();
+        try
+        {
+            var window = new MainWindow();
+            MainWindow = window;
+            SingleInstance.Listen(() => Dispatcher.BeginInvoke(window.ShowFromOutside), () => Dispatcher.BeginInvoke(window.QuitFromOutside));
+            window.Show();
+        }
+        catch (Exception error)
+        {
+            LogCrash(error, "startup");
+            try { Dialog.ShowMessage(error.Message, "Не удалось запустить SV FIXER PC"); }
+            finally { Shutdown(1); }
+            return;
+        }
+        if (launcher is not null && !e.Args.Contains("--portable"))
+            await Task.Run(() => Installation.RetryPendingShortcuts(launcher));
     }
 
     /// <summary>true — продолжить обычный запуск; false — приложение уже передало управление и должно выйти.</summary>
     private bool HandlePortableInstall(string launcher, string[] args)
     {
-        string? installed = Installation.InstalledExe;
-        if (installed is not null)
+        var previous = Installation.FindPreviousInstallation();
+        if (previous is { RemovalPending: false, PendingOptions: null, Launcher: { } installed } &&
+            Installation.SamePath(installed, launcher))
         {
-            bool self = string.Equals(Path.GetFullPath(installed), Path.GetFullPath(launcher), StringComparison.OrdinalIgnoreCase);
             // Старый апдейтер заменил ronet111.exe на месте: переносим установку на новое имя и запускаем SV-FIXER-PC.exe.
-            bool legacyName = self && Path.GetFileName(launcher).Equals(Installation.LegacyExeName, StringComparison.OrdinalIgnoreCase);
-            if (self && !legacyName)
+            if (!Path.GetFileName(launcher).Equals(Installation.LegacyExeName, StringComparison.OrdinalIgnoreCase) ||
+                SingleInstance.IsRunning)
             {
-                Installation.CleanupOld();
+                Installation.CleanupOld(launcher);
                 return true;
             }
-            var have = Installation.InstalledVersion;
-            bool update = legacyName || have is null || Installation.CurrentVersion > have;
-            if (!update && SingleInstance.IsRunning)
+            try
             {
-                SingleInstance.ShowRunning();
-                return false;
+                Installation.Update();
+                if (Installation.InstalledExe is { } renamed) StartInstalled(renamed, args);
             }
-            if (update)
+            catch (Exception ex)
             {
-                if (SingleInstance.IsRunning)
-                {
-                    if (!Dialog.Ask($"Запущена старая версия SV FIXER PC. Закрыть её и обновить до {Installation.CurrentVersion}?", "Обновление SV FIXER PC")
-                        || !SingleInstance.CloseRunning())
-                    {
-                        SingleInstance.ShowRunning();
-                        return false;
-                    }
-                }
-                try { Installation.Update(); }
-                catch (Exception ex)
-                {
-                    Dialog.ShowMessage(ex.Message, "Не получилось обновить");
-                }
-                // После обновления имя файла могло смениться (ronet111.exe -> SV-FIXER-PC.exe): запускаем свежий.
-                installed = Installation.InstalledExe ?? installed;
+                Dialog.ShowMessage(ex.Message, "Не получилось обновить");
             }
-            StartInstalled(installed, args);
             return false;
         }
 
-        if (File.Exists(Path.Combine(ApplicationDirectory, PortableMarker)) && Installation.AdoptSelf(launcher))
+        if (previous?.RequiresRemoval != true && previous?.PendingOptions is null &&
+            File.Exists(Path.Combine(ApplicationDirectory, PortableMarker)) && Installation.AdoptSelf(launcher))
         {
-            Installation.CleanupOld();
+            Installation.CleanupOld(launcher);
             return true;
         }
 
-        var setup = new SetupWindow();
-        setup.ShowDialog();
-        if (setup.Installed && (setup.InstalledExe ?? Installation.InstalledExe) is { } exe)
-            StartInstalled(exe, args);
+        using var setupMutex = new Mutex(false, Installation.SetupMutexName);
+        try
+        {
+            if (!setupMutex.WaitOne(0))
+            {
+                Dialog.ShowMessage("Другое окно установки уже открыто. Продолжи установку в нём.", "Установка SV FIXER PC");
+                return false;
+            }
+        }
+        catch (AbandonedMutexException) { }
+
+        string? nextExe = null;
+        try
+        {
+            previous = Installation.FindPreviousInstallation();
+            if (previous is { RemovalPending: false, PendingOptions: null, Launcher: { } existing } &&
+                CanLaunchInstalled(launcher, existing))
+            {
+                if (!Installation.HasDesktopShortcut(existing))
+                {
+                    bool requested = Dialog.Ask("Создать ярлык SV FIXER PC на рабочем столе?", "Установка SV FIXER PC");
+                    if (!Installation.ApplyDesktopShortcutChoice(previous, requested))
+                        Dialog.ShowMessage("Не удалось создать ярлык на рабочем столе. Проверь доступ к папке и имя ярлыка «SV FIXER PC».",
+                            "Установка SV FIXER PC");
+                }
+                nextExe = existing;
+            }
+            else
+            {
+                var setup = new SetupWindow(previous);
+                setup.ShowDialog();
+                nextExe = setup.InstalledExe;
+            }
+        }
+        finally { setupMutex.ReleaseMutex(); }
+
+        if (nextExe is not null) StartInstalled(nextExe, args);
         return false;
+    }
+
+    private static bool CanLaunchInstalled(string launcher, string installed)
+    {
+        try
+        {
+            if (Installation.GetLauncherVersion(installed) is { } version && version > Installation.CurrentVersion)
+            {
+                Dialog.ShowMessage($"Уже установлена более новая версия SV FIXER PC {version}. Она будет запущена.", "Установка SV FIXER PC");
+                return true;
+            }
+            return Installation.SameLauncherBytes(launcher, installed);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]

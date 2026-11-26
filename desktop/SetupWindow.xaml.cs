@@ -12,16 +12,32 @@ public partial class SetupWindow : Window
     private bool installing;
     private bool installFinished;
     private double shown;
+    private readonly string? previousDirectory;
+    private readonly bool resuming;
+    private bool removalRequired;
 
-    /// <summary>true — установка успешно завершена; InstalledExe указывает на установленный exe.</summary>
-    internal bool Installed { get; private set; }
     internal string? InstalledExe { get; private set; }
 
-    public SetupWindow()
+    internal SetupWindow(Installation.PreviousInstallation? previous)
     {
         InitializeComponent();
-        PathBox.Text = Installation.DefaultDirectory;
-        SetOptions(true); // выбор папки и ярлыков виден сразу
+        previousDirectory = previous?.Directory;
+        removalRequired = previous?.RequiresRemoval == true;
+        PathBox.Text = previousDirectory ?? Installation.DefaultDirectory;
+        if (previous?.PendingOptions is { } pending)
+        {
+            resuming = true;
+            DesktopBox.IsChecked = pending.DesktopShortcut;
+            StartBox.IsChecked = pending.StartMenuShortcut;
+            if (previous.Launcher is not null)
+            {
+                PathBox.IsReadOnly = true;
+                BrowseButton.IsEnabled = false;
+                DefaultFolderButton.IsEnabled = false;
+            }
+        }
+        SetOptions(!removalRequired);
+        SetRemovalState();
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !installing) Close(); };
     }
 
@@ -50,6 +66,46 @@ public partial class SetupWindow : Window
         OptionsButton.Content = open ? "Скрыть параметры" : "Параметры";
     }
 
+    private void SetRemovalState()
+    {
+        RemoveButton.Visibility = removalRequired ? Visibility.Visible : Visibility.Collapsed;
+        InstallButton.Visibility = removalRequired ? Visibility.Collapsed : Visibility.Visible;
+        OptionsButton.Visibility = InstallButton.Visibility;
+        InstallButton.IsEnabled = !removalRequired;
+        if (removalRequired)
+            SetupCaption.Text = "Сначала удали предыдущую версию. Установщик закроет её, если она запущена, и сохранит настройки.";
+        else if (resuming)
+        {
+            SetupCaption.Text = "Предыдущая установка прервалась. Продолжи установку, чтобы завершить её.";
+            InstallButton.Content = "Продолжить установку";
+        }
+        else if (previousDirectory is not null)
+            SetupCaption.Text = "Оставь прежнюю папку, чтобы использовать сохранённые настройки. Если выберешь другую, данные останутся в прежней папке.";
+    }
+
+    private async void RemoveClick(object sender, RoutedEventArgs e)
+    {
+        if (installing || !removalRequired || previousDirectory is null) return;
+        ShowError(null);
+        installing = true;
+        RemoveButton.IsEnabled = false;
+        RemoveButton.Content = "Закрываю и удаляю старую версию…";
+        try
+        {
+            await Task.Run(() => Installation.RemovePreviousInstallation(previousDirectory));
+            removalRequired = false;
+            SetRemovalState();
+            InstallButton.Focus();
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally
+        {
+            installing = false;
+            RemoveButton.Content = "Удалить старую версию";
+            RemoveButton.IsEnabled = true;
+        }
+    }
+
     private void BrowseClick(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Куда поставить SV FIXER PC?" };
@@ -61,9 +117,6 @@ public partial class SetupWindow : Window
         catch { }
         if (dialog.ShowDialog(this) == true) PathBox.Text = WithAppFolder(dialog.FolderName);
     }
-
-    private void DesktopFolderClick(object sender, RoutedEventArgs e) =>
-        PathBox.Text = WithAppFolder(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
 
     private void DefaultFolderClick(object sender, RoutedEventArgs e) => PathBox.Text = Installation.DefaultDirectory;
 
@@ -91,7 +144,7 @@ public partial class SetupWindow : Window
             if (full.IndexOfAny(Path.GetInvalidPathChars()) >= 0) { ShowError("В пути есть недопустимые символы."); return false; }
 
             if (File.Exists(full)) { ShowError("Это файл, а не папка."); return false; }
-            full = WithAppFolder(full);
+            if (!Installation.SamePath(full, previousDirectory)) full = WithAppFolder(full);
             if (File.Exists(full)) { ShowError("Это файл, а не папка."); return false; }
 
             // Проверяем, что в папку можно писать: пробный файл (папку создаём и, если она новая, убираем).
@@ -105,7 +158,7 @@ public partial class SetupWindow : Window
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                ShowError("В эту папку нельзя записывать. Выбери другую, например рабочий стол.");
+                ShowError("В эту папку нельзя записывать. Выбери другую или верни папку по умолчанию.");
                 return false;
             }
             finally
@@ -138,12 +191,12 @@ public partial class SetupWindow : Window
         FormPanel.IsEnabled = !busy;
         FormPanel.Visibility = busy ? Visibility.Hidden : Visibility.Visible;
         ProgressPanel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        InstallButton.IsEnabled = !busy;
+        InstallButton.IsEnabled = !busy && !removalRequired;
     }
 
     private async void InstallClick(object sender, RoutedEventArgs e)
     {
-        if (installing) return;
+        if (installing || removalRequired) return;
         if (!TryResolveDirectory(out var dir)) { SetOptions(true); return; }
         bool desktop = DesktopBox.IsChecked == true, start = StartBox.IsChecked == true;
 
@@ -154,12 +207,14 @@ public partial class SetupWindow : Window
         var status = new Progress<string>(text => { if (!installFinished) StatusText.Text = text; });
         try
         {
-            await Task.Run(() => Installation.InstallAsync(dir, desktop, start, progress, CancellationToken.None, status));
+            var skippedShortcuts = await Task.Run(() => Installation.InstallAsync(dir, desktop, start, progress, CancellationToken.None, status));
             installFinished = true;
             await Task.Delay(50); // дать Progress<T> доставить последние значения
             SetProgress(1);
-            Installed = true;
             InstalledExe = Installation.InstalledExe;
+            if (skippedShortcuts.Count > 0)
+                Dialog.ShowMessage("Установка завершена. Не удалось создать ярлыки:\n\n" +
+                    string.Join(Environment.NewLine, skippedShortcuts), "Установка SV FIXER PC");
             await Task.Delay(650);
             installing = false;
             Close();

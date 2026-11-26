@@ -1,25 +1,40 @@
 <Window x:Class="ronet111.MainWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:local="clr-namespace:ronet111"
  Title="SV FIXER PC" Width="600" Height="740" MinWidth="500" MinHeight="680"
  WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
  Background="{StaticResource Bg}" Foreground="{StaticResource TextPrimary}" FontFamily="{StaticResource Body}" FontSize="13"
  UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Icon="Assets/app.ico">
  <WindowChrome.WindowChrome>
-  <WindowChrome CaptionHeight="52" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+  <WindowChrome CaptionHeight="52" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="4" UseAeroCaptionButtons="False"/>
  </WindowChrome.WindowChrome>
  <Window.Resources>
-  <!-- The orb: the whole ring is the power button. -->
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="SettingsStyles.xaml"/>
+   </ResourceDictionary.MergedDictionaries>
+  <!-- The central orb is the power button. -->
   <Style x:Key="Orb" TargetType="Button">
-   <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="FocusVisualStyle">
+    <Setter.Value>
+     <Style TargetType="Control">
+      <Setter Property="Template">
+       <Setter.Value><ControlTemplate TargetType="Control">
+        <Ellipse Width="188" Height="188" Stroke="#8AB4FF" StrokeThickness="2" IsHitTestVisible="False"/>
+       </ControlTemplate></Setter.Value>
+      </Setter>
+     </Style>
+    </Setter.Value>
+   </Setter>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-    <Grid Background="Transparent">
-     <ContentPresenter x:Name="Body" RenderTransformOrigin=".5,.5"><ContentPresenter.RenderTransform><ScaleTransform/></ContentPresenter.RenderTransform></ContentPresenter>
-     <Ellipse x:Name="Focus" Width="188" Height="188" Stroke="#8AB4FF" StrokeThickness="2" Opacity="0" IsHitTestVisible="False"/>
+    <Grid>
+     <Ellipse x:Name="OrbHitArea" Width="172" Height="172" Fill="Transparent"/>
+     <ContentPresenter x:Name="Body" IsHitTestVisible="False" RenderTransformOrigin=".5,.5"><ContentPresenter.RenderTransform><ScaleTransform/></ContentPresenter.RenderTransform></ContentPresenter>
     </Grid>
     <ControlTemplate.Triggers>
      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Body" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX="1.025" ScaleY="1.025"/></Setter.Value></Setter></Trigger>
      <Trigger Property="IsPressed" Value="True"><Setter TargetName="Body" Property="RenderTransform"><Setter.Value><ScaleTransform ScaleX=".97" ScaleY=".97"/></Setter.Value></Setter></Trigger>
-     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="Opacity" Value="1"/></Trigger>
      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Body" Property="Opacity" Value=".55"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
@@ -66,6 +81,8 @@
 
 
   <Style x:Key="PageHeader" TargetType="DockPanel"><Setter Property="Margin" Value="14,0,24,16"/></Style>
+
+  </ResourceDictionary>
  </Window.Resources>
 
  <Grid x:Name="Root">
@@ -87,7 +104,8 @@
    <Grid x:Name="HomePage">
     <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel MaxWidth="520" Margin="28,0,28,0" VerticalAlignment="Center">
-     <Button x:Name="Power" Click="ToggleEngine" Style="{StaticResource Orb}" Width="272" Height="272" HorizontalAlignment="Center"
+     <Button x:Name="Power" Click="ToggleEngine" PreviewMouseLeftButtonUp="CancelPowerClickOutsideOrb"
+             Style="{StaticResource Orb}" Width="272" Height="272" HorizontalAlignment="Center"
              AutomationProperties.Name="Включить или остановить системный обход">
       <Grid Width="272" Height="272">
        <Ellipse x:Name="Glow" Opacity="0" IsHitTestVisible="False">
@@ -141,8 +159,8 @@
                 HorizontalAlignment="Center" MaxWidth="380" Margin="0,8,0,0" MaxHeight="54" TextTrimming="CharacterEllipsis"/>
      <TextBlock x:Name="PowerText" Visibility="Collapsed"/>
      <Button x:Name="CancelMainButton" Click="CancelEngineWork" IsEnabled="False" Visibility="Collapsed" Content="Отменить" Style="{StaticResource Small}" HorizontalAlignment="Center" Margin="0,10,0,0"/>
-     <Button x:Name="UpdateButton" Click="InstallUpdate" Visibility="Collapsed" Style="{StaticResource Small}" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}"
-             HorizontalAlignment="Center" Margin="0,12,0,0" AutomationProperties.Name="Установить обновление"/>
+     <Button x:Name="UpdateButton" Click="ShowPage" Tag="Updates" Visibility="Collapsed" Style="{StaticResource Small}" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}"
+             HorizontalAlignment="Center" Margin="0,12,0,0" AutomationProperties.Name="Открыть обновления"/>
 
      <!-- Telegram goes through its own proxy, not through zapret; a compact pill under the status. -->
      <Border Background="{StaticResource Surface}" BorderBrush="#1C1C20" BorderThickness="1" CornerRadius="30" Padding="10,9,14,9"
@@ -170,11 +188,12 @@
       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <Grid Width="34" Height="34" VerticalAlignment="Center">
         <Ellipse Fill="#2A2A30"/>
-        <TextBlock Text="&#xE7FC;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#F2F2F3" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Path Fill="{StaticResource TextPrimary}" Width="18" Height="18" Stretch="Uniform"
+              Data="F0 M18.926 23.998 0 18.892 5.075 .002 24 5.108 Z M15.348 10.09 10.066 8.637 8.652 13.91 13.934 15.363 Z"/>
        </Grid>
        <StackPanel Grid.Column="1" Margin="12,0,12,0" VerticalAlignment="Center">
-        <TextBlock Text="Roblox" FontFamily="{StaticResource BodyMedium}" FontSize="14"/>
-        <TextBlock Text="Найти любую игру и запустить" Style="{StaticResource Caption}" FontSize="11" LineHeight="15" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Text="Ближайший сервер" FontFamily="{StaticResource BodyMedium}" FontSize="14"/>
+        <TextBlock Text="Выбрать плейс в Роблоксе" Style="{StaticResource Caption}" FontSize="11" LineHeight="15" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
        </StackPanel>
        <Button Grid.Column="2" Click="ShowPage" Tag="Games" Content="Выбрать" Style="{StaticResource Small}" VerticalAlignment="Center" AutomationProperties.Name="Найти игру Roblox"/>
       </Grid>
@@ -186,18 +205,16 @@
      <StackPanel.Resources>
       <Style TargetType="Button" BasedOn="{StaticResource Nav}"><Setter Property="Width" Value="56"/><Setter Property="Height" Value="56"/><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="7,0"/></Style>
      </StackPanel.Resources>
-     <Button Click="ShowPage" Tag="Services" ToolTip="Настройки" AutomationProperties.Name="Настройки">
-      <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="17" Foreground="#8AB4FF"/>
-     </Button>
-     <Button Click="OpenLink" Tag="https://t.me/sanyakiller111" ToolTip="Канал автора в Telegram" AutomationProperties.Name="Автор">
+     <Button Click="OpenLink" Tag="{x:Static local:MainWindow.AuthorTelegramUrl}" ToolTip="Канал автора в Telegram" AutomationProperties.Name="Автор">
       <Image Source="{StaticResource Telegram}" Width="22" Height="22"/>
      </Button>
      <Button Click="OpenLink" Tag="https://pay.cloudtips.ru/p/3d559276" ToolTip="Поддержать автора" AutomationProperties.Name="Поддержать">
-      <Path Fill="#EF4444" Width="19" Height="17" Stretch="Uniform"
+      <Path Fill="{StaticResource TextPrimary}" Width="19" Height="17" Stretch="Uniform"
             Data="M12,21.35 10.55,20.03C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3 9.24,3 10.91,3.81 12,5.09 13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5 22,12.28 18.6,15.36 13.45,20.04Z"/>
      </Button>
-     <Button Click="ShowInfo" ToolTip="О приложении" AutomationProperties.Name="О приложении">
-      <Image Source="{StaticResource Info}" Width="22" Height="22"/>
+     <Button x:Name="HomeSettingsButton" Click="ShowPage" Tag="Services" Background="{StaticResource AccentSoft}" BorderBrush="#29416B"
+             ToolTip="Настройки" AutomationProperties.Name="Настройки">
+      <TextBlock Text="&#xE713;" Style="{StaticResource SettingsGlyph}" Width="Auto"/>
      </Button>
     </StackPanel>
    </Grid>
@@ -206,7 +223,9 @@
    <Grid x:Name="GamesPage" Visibility="Collapsed" Background="{StaticResource Bg}">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
     <DockPanel Style="{StaticResource PageHeader}">
-     <Button Click="ShowPage" Tag="Home" Style="{StaticResource Icon}" FontSize="13" Content="&#xE72B;" AutomationProperties.Name="Назад"/>
+     <Button x:Name="GamesBackButton" Click="BackClick" Style="{StaticResource SettingsBack}"/>
+     <Button DockPanel.Dock="Right" Click="ConfigureRobloxExtension" Content="Расширение" Style="{StaticResource Small}"
+             VerticalAlignment="Center" AutomationProperties.Name="Настроить расширение Roblox"/>
      <TextBlock Text="Игры Roblox" Style="{StaticResource Title}" VerticalAlignment="Center" Margin="8,0,0,0"/>
     </DockPanel>
     <Grid Grid.Row="1" Margin="28,0,28,12" MaxWidth="520">
@@ -215,6 +234,12 @@
      <Button x:Name="GameSearchButton" Grid.Column="1" Click="SearchGames" Content="Найти" Style="{StaticResource Primary}" Padding="18,8" Margin="8,0,0,0"/>
     </Grid>
     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="520" Margin="28,0,28,18">
+     <DockPanel x:Name="GameBrowserHelp" Visibility="Collapsed" Margin="0,0,0,12">
+      <Button x:Name="CopyGameLinkButton" DockPanel.Dock="Right" Click="CopyGameLink" Content="Копировать ссылку"
+              Style="{StaticResource Small}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+      <TextBlock x:Name="GameBrowserStatus" Style="{StaticResource Caption}" TextWrapping="Wrap"
+                 VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+     </DockPanel>
      <TextBlock x:Name="GameStatus" Text="Начни вводить название, например murder. Игры появятся сами." Style="{StaticResource Caption}" Margin="0,0,0,8" TextWrapping="Wrap"/>
      <ItemsControl x:Name="GameResults"><ItemsControl.ItemTemplate><DataTemplate>
       <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,8">
@@ -226,9 +251,9 @@
         </Border>
         <StackPanel Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center">
          <TextBlock Text="{Binding Name}" Style="{StaticResource Heading}" TextTrimming="CharacterEllipsis"/>
-         <TextBlock Text="{Binding Details}" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+         <TextBlock Text="{Binding Players}" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
         </StackPanel>
-        <Button Grid.Column="2" Click="PlayGame" Tag="{Binding PlaceId}" Content="Играть" Style="{StaticResource Primary}" Padding="16,7" VerticalAlignment="Center"/>
+        <Button Grid.Column="2" Click="PlayGame" Tag="{Binding}" Content="Играть" Style="{StaticResource Primary}" Padding="16,7" VerticalAlignment="Center"/>
        </Grid>
       </Border>
      </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
@@ -238,120 +263,384 @@
    <!-- Settings -->
    <Grid x:Name="ServicesPage" Visibility="Collapsed" Background="{StaticResource Bg}">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-    <DockPanel Style="{StaticResource PageHeader}">
-     <Button Click="ShowPage" Tag="Home" Style="{StaticResource Icon}" FontSize="13" Content="&#xE72B;" AutomationProperties.Name="Назад"/>
-     <TextBlock Text="Настройки" Style="{StaticResource Title}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+    <DockPanel Style="{StaticResource SettingsHeader}">
+     <Button x:Name="SettingsBackButton" Click="BackClick" Style="{StaticResource SettingsBack}"/>
+     <TextBlock Text="Настройки" Style="{StaticResource SettingsPageTitle}"/>
     </DockPanel>
-    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="520" Margin="28,0,28,18">
-     <Grid Margin="0,0,0,16">
-      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-      <Button Click="ShowPage" Tag="Diagnostics" Style="{StaticResource Nav}" Margin="0,0,6,0">
-       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" FontFamily="Segoe MDL2 Assets" Foreground="#8AB4FF" Margin="0,1,9,0"/><TextBlock Text="Проверка"/></StackPanel>
-      </Button>
-      <Button Grid.Column="1" Click="ShowPage" Tag="Journal" Style="{StaticResource Nav}" Margin="6,0,0,0">
-       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D5;" FontFamily="Segoe MDL2 Assets" Foreground="#8AB4FF" Margin="0,1,9,0"/><TextBlock Text="Журнал"/></StackPanel>
-      </Button>
-     </Grid>
-     <Border Style="{StaticResource Card}">
-      <Grid>
-       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-       <StackPanel Margin="0,0,16,0">
-        <TextBlock Text="Защищённый DNS" Style="{StaticResource Heading}"/>
-        <TextBlock Text="Пока обход работает, адреса сайтов спрашиваются по HTTPS, мимо DNS провайдера: открывается YouTube, в Roblox грузятся иконки и аватарки. Выключишь обход, верну твой DNS." Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+    <ScrollViewer Grid.Row="1" Style="{StaticResource SettingsScroll}">
+     <StackPanel Style="{StaticResource SettingsContent}">
+      <TextBlock Text="СЕТЬ И ДОСТУП" Style="{StaticResource SettingsSection}"/>
+      <Border Style="{StaticResource SettingsGroup}">
+       <StackPanel>
+        <CheckBox x:Name="RobloxDnsSwitch" Click="ToggleRobloxDns" Style="{StaticResource SettingsSwitch}"
+                  AutomationProperties.Name="Защищённый DNS"
+                  AutomationProperties.HelpText="DNS через HTTPS применяется к сетевому адаптеру и помогает загружать иконки и аватарки Roblox.">
+         <HeaderedContentControl Style="{StaticResource SettingsRowBody}" Tag="&#xE72E;" Header="Защищённый DNS"
+                                 Content="DNS через HTTPS на сетевом адаптере"/>
+        </CheckBox>
+        <Border Style="{StaticResource SettingsDivider}"/>
+        <CheckBox x:Name="RuDirectSwitch" Click="ToggleRuDirect" Style="{StaticResource SettingsSwitch}"
+                  AutomationProperties.Name="Российские сайты напрямую"
+                  AutomationProperties.HelpText="Прямые маршруты к Сберу, МТС, Госуслугам и добавленным доменам при работающем обходе и активном VPN. Для Happ также используются доступные российские IPv4-сети.">
+         <HeaderedContentControl Style="{StaticResource SettingsRowBody}" Tag="&#xE774;" Header="Российские сайты напрямую"
+                                 Content="Прямой доступ при работающем обходе и VPN"/>
+        </CheckBox>
+        <Border Style="{StaticResource SettingsDivider}"/>
+        <Button Click="ShowPage" Tag="RuDirectDomains" Style="{StaticResource SettingsLink}" AutomationProperties.Name="Домены для прямого доступа">
+         <HeaderedContentControl Style="{StaticResource SettingsRowBody}" Tag="&#xE8A7;" Header="Домены для прямого доступа"
+                                 Content="Дополнить список российских сайтов мимо VPN"/>
+        </Button>
+        <Border Style="{StaticResource SettingsDivider}"/>
+        <Button Click="ShowPage" Tag="Domains" Style="{StaticResource SettingsLink}" AutomationProperties.Name="Сайты без обхода">
+         <HeaderedContentControl Style="{StaticResource SettingsRowBody}" Tag="&#xE71B;" Header="Сайты без обхода"
+                                 Content="Исключения из правил обхода"/>
+        </Button>
        </StackPanel>
-       <CheckBox x:Name="RobloxDnsSwitch" Grid.Column="1" Click="ToggleRobloxDns" Style="{StaticResource Switch}" AutomationProperties.Name="Защищённый DNS"/>
-      </Grid>
-     </Border>
-     <Border Style="{StaticResource Card}">
-      <Grid>
-       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-       <StackPanel Margin="0,0,16,0">
-        <TextBlock Text="Российские сайты напрямую" Style="{StaticResource Heading}"/>
-        <TextBlock Text="Если у тебя включён VPN (Happ), банки, МТС и Госуслуги не пускают заграничный адрес. Пока обход работает, сети России идут мимо VPN. Нужны права администратора." Style="{StaticResource Caption}" Margin="0,4,0,0"/>
+      </Border>
+
+      <TextBlock Text="ДИАГНОСТИКА" Style="{StaticResource SettingsSection}"/>
+      <Border Style="{StaticResource SettingsGroup}">
+       <StackPanel>
+        <Button Click="ShowPage" Tag="Diagnostics" Style="{StaticResource SettingsLink}" AutomationProperties.Name="Проверка соединения">
+         <HeaderedContentControl Style="{StaticResource SettingsRowBody}" Tag="&#xE9D9;" Header="Проверка соединения"
+                                 Content="Доступность сервисов и восстановление видео"/>
+        </Button>
+        <Border Style="{StaticResource SettingsDivider}"/>
+        <Button Click="ShowPage" Tag="Journal" Style="{StaticResource SettingsLink}" AutomationProperties.Name="Журнал событий">
+         <HeaderedContentControl Style="{StaticResource SettingsRowBody}" Tag="&#xE9D5;" Header="Журнал событий"
+                                 Content="История работы и ошибки"/>
+        </Button>
+        <Border Style="{StaticResource SettingsDivider}"/>
+        <Button Click="ShowPage" Tag="Support" Style="{StaticResource SettingsLink}" AutomationProperties.Name="Отчёт для поддержки">
+         <HeaderedContentControl Style="{StaticResource SettingsRowBody}" Tag="&#xE939;" Header="Отчёт для поддержки"
+                                 Content="Подготовка файла для отправки в Telegram"/>
+        </Button>
        </StackPanel>
-       <CheckBox x:Name="RuDirectSwitch" Grid.Column="1" Click="ToggleRuDirect" Style="{StaticResource Switch}" AutomationProperties.Name="Российские сайты напрямую, мимо VPN"/>
-      </Grid>
-     </Border>
-     <Border Style="{StaticResource Card}"><StackPanel>
-      <TextBlock Text="Сайты без обхода" Style="{StaticResource Heading}"/>
-      <TextBlock Text="Эти домены открываются напрямую. По одному на строку, до 16 штук. Сработает при следующем включении." Style="{StaticResource Caption}" Margin="0,4,0,12"/>
-      <TextBox x:Name="DomainExceptions" AcceptsReturn="True" MaxLength="550" MinHeight="72" TextWrapping="Wrap"
-               AutomationProperties.Name="Домены, исключённые из обработки"/>
-     </StackPanel></Border>
-    </StackPanel></ScrollViewer>
+      </Border>
+
+      <TextBlock Text="ПРИЛОЖЕНИЕ" Style="{StaticResource SettingsSection}"/>
+      <Border Style="{StaticResource SettingsGroup}" Margin="0">
+       <StackPanel>
+        <Button Click="ShowPage" Tag="Updates" Style="{StaticResource SettingsLink}" AutomationProperties.Name="Обновления">
+         <HeaderedContentControl x:Name="UpdateSettingsRow" Style="{StaticResource SettingsRowBody}" Tag="&#xE777;" Header="Обновления"
+                                 Content="Проверка и установка новой версии"/>
+        </Button>
+        <Border Style="{StaticResource SettingsDivider}"/>
+        <Button x:Name="ClearEngineCacheButton" Click="ClearEngineCache" Style="{StaticResource SettingsLink}"
+                AutomationProperties.Name="Очистить кэш движка">
+         <HeaderedContentControl Style="{StaticResource SettingsRowBody}" Tag="&#xE74D;" Header="Очистить кэш движка"
+                                 Content="Пакет восстановится при включении обхода"/>
+        </Button>
+        <Border Style="{StaticResource SettingsDivider}"/>
+        <Button Click="ShowPage" Tag="About" Style="{StaticResource SettingsLink}" AutomationProperties.Name="О приложении">
+         <HeaderedContentControl x:Name="AboutSettingsRow" Style="{StaticResource SettingsRowBody}" Tag="&#xE946;" Header="О приложении"/>
+        </Button>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
+
+   <Grid x:Name="RuDirectDomainsPage" Visibility="Collapsed" Background="{StaticResource Bg}">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <DockPanel Style="{StaticResource SettingsHeader}">
+     <Button x:Name="RuDirectDomainsBackButton" Click="BackClick" Style="{StaticResource SettingsBack}"/>
+     <TextBlock Text="Домены для прямого доступа" Style="{StaticResource SettingsPageTitle}"/>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" Style="{StaticResource SettingsScroll}">
+     <StackPanel Style="{StaticResource SettingsContent}">
+      <Border Style="{StaticResource SettingsCard}">
+       <StackPanel>
+        <TextBlock x:Name="RuDirectDomainsLabel" Text="Дополнительные домены" Style="{StaticResource Heading}"/>
+        <TextBlock Text="Добавь до 16 имён, по одному на строку, например www.example.ru. Нужные поддомены укажи отдельно. Сбер, МТС и Госуслуги входят в основной список."
+                   Style="{StaticResource SettingsDescription}" Margin="0,6,0,12"/>
+        <TextBox x:Name="RuDirectDomainsInput" AcceptsReturn="True" MinHeight="126" MaxHeight="280"
+                 TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" TextChanged="RuDirectDomainsChanged"
+                 AutomationProperties.LabeledBy="{Binding ElementName=RuDirectDomainsLabel}"/>
+        <TextBlock Text="Сохранённые домены добавляются к маршрутам, когда включены «Российские сайты напрямую», обход и VPN. Windows прокладывает маршрут к IP-адресу из DNS, поэтому другие домены на том же IP тоже могут идти напрямую."
+                   Style="{StaticResource SettingsDescription}" Margin="0,10,0,0"/>
+        <Button Click="SaveRuDirectDomains" Content="Сохранить" Style="{StaticResource SettingsPrimary}"
+                HorizontalAlignment="Left" Margin="0,12,0,0"/>
+        <TextBlock x:Name="RuDirectSaveStatus" Style="{StaticResource SettingsDescription}" Visibility="Collapsed"
+                   AutomationProperties.LiveSetting="Polite" Margin="0,10,0,0"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
+
+   <!-- Domain exceptions -->
+   <Grid x:Name="DomainsPage" Visibility="Collapsed" Background="{StaticResource Bg}">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <DockPanel Style="{StaticResource SettingsHeader}">
+     <Button x:Name="DomainsBackButton" Click="BackClick" Style="{StaticResource SettingsBack}"/>
+     <TextBlock Text="Сайты без обхода" Style="{StaticResource SettingsPageTitle}"/>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" Style="{StaticResource SettingsScroll}">
+     <StackPanel Style="{StaticResource SettingsContent}">
+      <Border Style="{StaticResource SettingsCard}">
+       <StackPanel>
+        <TextBlock x:Name="DomainsLabel" Text="Список доменов" Style="{StaticResource Heading}"/>
+        <TextBlock Text="Укажи до 16 доменов, по одному на строку. Список сохраняется при возврате в настройки и применяется при следующем включении обхода."
+                   Style="{StaticResource SettingsDescription}" Margin="0,6,0,12"/>
+        <TextBox x:Name="DomainExceptions" AcceptsReturn="True" MaxLength="550" MinHeight="126" MaxHeight="280"
+                 TextWrapping="Wrap" AutomationProperties.LabeledBy="{Binding ElementName=DomainsLabel}"/>
+        <TextBlock Text="Чтобы изменить список, выключи обход и дождись завершения текущей операции." Margin="0,10,0,0">
+         <TextBlock.Style>
+          <Style TargetType="TextBlock" BasedOn="{StaticResource SettingsDescription}">
+           <Setter Property="Visibility" Value="Collapsed"/>
+           <Style.Triggers>
+            <DataTrigger Binding="{Binding IsEnabled, ElementName=DomainExceptions}" Value="False">
+             <Setter Property="Visibility" Value="Visible"/>
+            </DataTrigger>
+           </Style.Triggers>
+          </Style>
+         </TextBlock.Style>
+        </TextBlock>
+        <StackPanel x:Name="DomainsSaveFailure" Visibility="Collapsed" Margin="0,10,0,0">
+         <TextBlock x:Name="DomainsSaveStatus" Style="{StaticResource SettingsDescription}" Foreground="#FFA1A1"
+                    AutomationProperties.LiveSetting="Polite"/>
+         <Button Click="DiscardDomainChanges" Content="Выйти без сохранения" Style="{StaticResource SettingsAction}"
+                 HorizontalAlignment="Left" Margin="0,8,0,0"/>
+        </StackPanel>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </ScrollViewer>
    </Grid>
 
    <!-- Diagnostics -->
    <Grid x:Name="DiagnosticsPage" Visibility="Collapsed" Background="{StaticResource Bg}">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-    <DockPanel Style="{StaticResource PageHeader}">
-     <Button Click="ShowPage" Tag="Services" Style="{StaticResource Icon}" FontSize="13" Content="&#xE72B;" AutomationProperties.Name="Назад"/>
-     <TextBlock Text="Проверка" Style="{StaticResource Title}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+    <DockPanel Style="{StaticResource SettingsHeader}">
+     <Button x:Name="DiagnosticsBackButton" Click="BackClick" Style="{StaticResource SettingsBack}"/>
+     <TextBlock Text="Проверка соединения" Style="{StaticResource SettingsPageTitle}"/>
     </DockPanel>
-    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="520" Margin="28,0,28,18">
-     <Border Style="{StaticResource Card}"><StackPanel>
-      <DockPanel Margin="0,0,0,10">
-       <Button DockPanel.Dock="Right" Click="RefreshNetwork" Content="Обновить" Style="{StaticResource Small}"/>
-       <TextBlock Text="Сеть" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
-      </DockPanel>
-      <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="104"/><ColumnDefinition/></Grid.ColumnDefinitions>
-       <TextBlock Text="Подключение" Style="{StaticResource Caption}"/><TextBlock x:Name="DirectCheck" Grid.Column="1"/></Grid>
-      <Border Style="{StaticResource Divider}" Margin="0,8"/>
-      <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="104"/><ColumnDefinition/></Grid.ColumnDefinitions>
-       <TextBlock Text="Маршрут" Style="{StaticResource Caption}"/><TextBlock x:Name="PathCheck" Grid.Column="1"/></Grid>
-     </StackPanel></Border>
-     <Border Style="{StaticResource Card}"><StackPanel>
-      <TextBlock Text="Проверка сервисов" Style="{StaticResource Heading}"/>
-      <TextBlock Text="Вставь ссылку на видео YouTube, и я проверю ещё и загрузку видео." Style="{StaticResource Caption}" Margin="0,4,0,12"/>
-      <TextBox x:Name="VideoUrl" AutomationProperties.Name="Ссылка на видео YouTube" Margin="0,0,0,12"/>
-      <WrapPanel>
-       <Button x:Name="CheckButton" Click="CheckServices" Content="Проверить" Style="{StaticResource Primary}" Padding="18,8" Margin="0,0,8,8"/>
-       <Button x:Name="CancelChecksButton" Click="CancelChecks" Content="Отменить" Style="{StaticResource Small}" Margin="0,0,8,8"/>
-       <Button x:Name="ExportButton" Click="ExportDiagnostics" Content="Сохранить отчёт…" Style="{StaticResource Small}" Margin="0,0,0,8" IsEnabled="False"/>
-      </WrapPanel>
-      <TextBlock x:Name="CheckSummary" Text="Проверять можно и с выключенным обходом." Style="{StaticResource Caption}" Margin="0,6,0,4"/>
-      <ItemsControl x:Name="DiagnosticResults"><ItemsControl.ItemTemplate><DataTemplate>
-       <Border Background="#0E0E10" CornerRadius="14" Padding="14,10" Margin="0,8,0,0"><TextBlock Text="{Binding}" Foreground="#C3C3CA" FontSize="12" LineHeight="17"/></Border>
-      </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-     </StackPanel></Border>
-     <Border Style="{StaticResource Card}"><StackPanel>
-      <TextBlock Text="Как работает у тебя" Style="{StaticResource Heading}"/>
-      <TextBlock Text="Открой приложение и отметь результат. Отметка сбросится при смене сети или закрытии окна." Style="{StaticResource Caption}" Margin="0,4,0,14"/>
-      <ListBox x:Name="ManualChoice" Style="{StaticResource Pills}" DisplayMemberPath="Name" SelectionChanged="ShowManualResult" AutomationProperties.Name="Сценарий ручной проверки"/>
-      <TextBlock x:Name="ManualInstructions" Style="{StaticResource Caption}" Margin="0,4,0,12"/>
-      <WrapPanel>
-       <Button Click="SaveManualResult" Tag="Прошло" Content="Работает" Style="{StaticResource Small}" Margin="0,0,8,8"/>
-       <Button Click="SaveManualResult" Tag="Сбой" Content="Не работает" Style="{StaticResource Small}" Margin="0,0,0,8"/>
-      </WrapPanel>
-      <TextBlock x:Name="ManualStatus" Text="Не проверено" FontFamily="{StaticResource BodyMedium}" Margin="0,4,0,0"/>
-     </StackPanel></Border>
-    </StackPanel></ScrollViewer>
+    <ScrollViewer Grid.Row="1" Style="{StaticResource SettingsScroll}">
+     <StackPanel Style="{StaticResource SettingsContent}">
+      <Border Style="{StaticResource SettingsCard}">
+       <StackPanel>
+        <DockPanel Margin="0,0,0,12">
+         <Button DockPanel.Dock="Right" Click="RefreshNetwork" Content="Обновить" Style="{StaticResource SettingsAction}"
+                 AutomationProperties.Name="Обновить сведения о сети"/>
+         <TextBlock Text="Сеть" Style="{StaticResource Heading}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
+        </DockPanel>
+        <Grid Margin="0,0,0,8">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <TextBlock Text="Подключение" Style="{StaticResource SettingsDescription}"/>
+         <TextBlock x:Name="DirectCheck" Grid.Column="1"/>
+        </Grid>
+        <Grid>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <TextBlock Text="Маршрут" Style="{StaticResource SettingsDescription}"/>
+         <TextBlock x:Name="PathCheck" Grid.Column="1"/>
+        </Grid>
+       </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource SettingsCard}">
+       <StackPanel>
+        <TextBlock Text="Проверка сервисов" Style="{StaticResource Heading}" AutomationProperties.HeadingLevel="Level2"/>
+        <TextBlock Text="Если зависает конкретное видео, добавь ссылку. Восстановление доступно, когда обход включён."
+                   Style="{StaticResource SettingsDescription}" Margin="0,6,0,12"/>
+        <TextBlock x:Name="VideoUrlLabel" Text="Ссылка на видео YouTube (необязательно)"
+                   Style="{StaticResource SettingsDescription}" Margin="0,0,0,5"/>
+        <TextBox x:Name="VideoUrl" AutomationProperties.LabeledBy="{Binding ElementName=VideoUrlLabel}" Margin="0,0,0,12"/>
+        <WrapPanel>
+         <Button x:Name="CheckButton" Click="CheckServices" Content="Запустить проверку" Style="{StaticResource SettingsPrimary}" Margin="0,0,8,8"/>
+         <Button x:Name="RepairVideoButton" Click="RepairVideo" Content="Восстановить видео" Style="{StaticResource SettingsAction}" Margin="0,0,8,8"/>
+         <Button x:Name="CancelChecksButton" Click="CancelChecks" Content="Отменить" Style="{StaticResource SettingsAction}"
+                 Margin="0,0,0,8" Visibility="Collapsed"/>
+        </WrapPanel>
+        <TextBlock x:Name="VideoRepairStatus" Style="{StaticResource SettingsDescription}" AutomationProperties.LiveSetting="Polite"
+                   Visibility="Collapsed" Margin="0,2,0,6"/>
+        <TextBlock x:Name="CheckSummary" Text="Проверять можно и с выключенным обходом."
+                   Style="{StaticResource SettingsDescription}" AutomationProperties.LiveSetting="Polite"/>
+        <ItemsControl x:Name="DiagnosticResults">
+         <ItemsControl.ItemTemplate>
+          <DataTemplate>
+           <Border Background="#101115" CornerRadius="10" Padding="12,10" Margin="0,8,0,0">
+            <TextBlock Text="{Binding}" Foreground="#CECFD7" FontSize="12" LineHeight="17"/>
+           </Border>
+          </DataTemplate>
+         </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button x:Name="ExportButton" Click="ExportDiagnostics" Content="Сохранить результаты (JSON)…"
+                Style="{StaticResource SettingsAction}" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="Collapsed"/>
+        <TextBlock x:Name="ExportStatus" Style="{StaticResource SettingsDescription}" AutomationProperties.LiveSetting="Polite"
+                   Visibility="Collapsed" Margin="0,8,0,0"/>
+       </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource SettingsCard}">
+       <StackPanel>
+        <TextBlock Text="Ручная проверка" Style="{StaticResource Heading}" AutomationProperties.HeadingLevel="Level2"/>
+        <TextBlock Text="Выбери сценарий и отметь результат. Отметки сбросятся при смене сети или выходе из приложения."
+                   Style="{StaticResource SettingsDescription}" Margin="0,6,0,12"/>
+        <ListBox x:Name="ManualChoice" Style="{StaticResource Pills}" DisplayMemberPath="Name"
+                 SelectionChanged="ShowManualResult" AutomationProperties.Name="Сценарий ручной проверки"/>
+        <TextBlock x:Name="ManualInstructions" Style="{StaticResource SettingsDescription}" Margin="0,4,0,12"/>
+        <WrapPanel x:Name="ManualResultActions">
+         <Button Click="SaveManualResult" Tag="Прошло" Content="Работает" Style="{StaticResource SettingsAction}" Margin="0,0,8,6"/>
+         <Button Click="SaveManualResult" Tag="Сбой" Content="Не работает" Style="{StaticResource SettingsAction}" Margin="0,0,0,6"/>
+        </WrapPanel>
+        <TextBlock x:Name="ManualStatus" Text="Не проверено" Style="{StaticResource SettingsDescription}"
+                   AutomationProperties.LiveSetting="Polite" Margin="0,4,0,0"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </ScrollViewer>
    </Grid>
 
    <!-- Journal -->
    <Grid x:Name="JournalPage" Visibility="Collapsed" Background="{StaticResource Bg}">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <DockPanel Style="{StaticResource PageHeader}">
-     <Button Click="ShowPage" Tag="Services" Style="{StaticResource Icon}" FontSize="13" Content="&#xE72B;" AutomationProperties.Name="Назад"/>
-     <Button DockPanel.Dock="Right" Click="ClearEvents" Content="Очистить" Style="{StaticResource Small}"/>
-     <Button DockPanel.Dock="Right" Click="SaveReport" Content="Сохранить" Style="{StaticResource Small}" Margin="0,0,8,0" ToolTip="Сохранить отчёт для поддержки в .txt"/>
-     <Button DockPanel.Dock="Right" Click="CopyReport" Content="Отчёт для поддержки" Style="{StaticResource Small}" Margin="0,0,8,0" ToolTip="Копирует безопасный текстовый отчёт: личные данные скрыты"/>
-     <TextBlock Text="Журнал" Style="{StaticResource Title}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+    <DockPanel Style="{StaticResource SettingsHeader}">
+     <Button x:Name="JournalBackButton" Click="BackClick" Style="{StaticResource SettingsBack}"/>
+     <TextBlock Text="Журнал событий" Style="{StaticResource SettingsPageTitle}"/>
     </DockPanel>
-    <Border Grid.Row="1" Style="{StaticResource Card}" Margin="28,0,28,0" Padding="16,12"><Grid>
-     <ListBox x:Name="Events" Background="Transparent" Foreground="#B8B8C0" BorderThickness="0" FontFamily="Consolas" FontSize="12"
-              ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Журнал соединений">
-      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
-       <Border BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,0,1" Padding="2,7"><ContentPresenter/></Border>
-      </ControlTemplate></Setter.Value></Setter></Style></ListBox.ItemContainerStyle>
-      <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate></ListBox.ItemTemplate>
-     </ListBox>
-     <TextBlock Text="Пока пусто. Включи обход, и здесь появятся события." HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="280" TextAlignment="Center" IsHitTestVisible="False">
-      <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Caption}"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Items.Count, ElementName=Events}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
-     </TextBlock>
-    </Grid></Border>
-    <TextBlock Grid.Row="2" Text="Последние 200 событий. Очищается при закрытии приложения. Если что-то не работает, нажми «Отчёт для поддержки» и пришли текст автору." Style="{StaticResource Caption}" Margin="32,10,32,16"/>
+    <Border Grid.Row="1" Style="{StaticResource SettingsCard}" MaxWidth="520" Margin="28,0,28,0" Padding="12,8">
+     <Grid>
+      <ListBox x:Name="Events" Background="Transparent" Foreground="#CACBD3" BorderThickness="0" FontFamily="Consolas" FontSize="12"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Записи журнала">
+       <ListBox.ItemContainerStyle>
+        <Style TargetType="ListBoxItem">
+         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+          <Border x:Name="Entry" Background="Transparent" BorderBrush="{StaticResource SettingsBorderBrush}"
+                  BorderThickness="0,0,0,1" Padding="6,8">
+           <ContentPresenter/>
+          </Border>
+          <ControlTemplate.Triggers>
+           <Trigger Property="IsSelected" Value="True"><Setter TargetName="Entry" Property="Background" Value="{StaticResource AccentSoft}"/></Trigger>
+           <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="Entry" Property="BorderThickness" Value="1"/>
+            <Setter TargetName="Entry" Property="BorderBrush" Value="#8AB4FF"/>
+           </Trigger>
+          </ControlTemplate.Triggers>
+         </ControlTemplate></Setter.Value></Setter>
+        </Style>
+       </ListBox.ItemContainerStyle>
+       <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate></ListBox.ItemTemplate>
+      </ListBox>
+      <TextBlock Text="Здесь появятся события приложения." HorizontalAlignment="Center" VerticalAlignment="Center"
+                 MaxWidth="280" TextAlignment="Center" IsHitTestVisible="False">
+       <TextBlock.Style>
+        <Style TargetType="TextBlock" BasedOn="{StaticResource SettingsDescription}">
+         <Setter Property="Visibility" Value="Collapsed"/>
+         <Style.Triggers>
+          <DataTrigger Binding="{Binding Items.Count, ElementName=Events}" Value="0">
+           <Setter Property="Visibility" Value="Visible"/>
+          </DataTrigger>
+         </Style.Triggers>
+        </Style>
+       </TextBlock.Style>
+      </TextBlock>
+     </Grid>
+    </Border>
+    <DockPanel Grid.Row="2" MaxWidth="520" Margin="28,12,28,16">
+     <Button DockPanel.Dock="Right" Click="ClearEvents" Content="Очистить журнал" Style="{StaticResource SettingsDanger}" Margin="12,0,0,0"/>
+     <TextBlock x:Name="JournalSummary" Style="{StaticResource SettingsDescription}" VerticalAlignment="Center"/>
+    </DockPanel>
    </Grid>
+
+   <!-- Support -->
+   <Grid x:Name="SupportPage" Visibility="Collapsed" Background="{StaticResource Bg}">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <DockPanel Style="{StaticResource SettingsHeader}">
+     <Button x:Name="SupportBackButton" Click="BackClick" Style="{StaticResource SettingsBack}"/>
+     <TextBlock Text="Отчёт для поддержки" Style="{StaticResource SettingsPageTitle}"/>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" Style="{StaticResource SettingsScroll}">
+     <StackPanel Style="{StaticResource SettingsContent}">
+      <Border Style="{StaticResource SettingsCard}">
+       <StackPanel>
+        <TextBlock Text="Диагностический файл" Style="{StaticResource Heading}"/>
+        <TextBlock Text="В отчёт входят журнал, результаты проверки, процессы, службы и настройки DNS. Личные данные в отчёте скрываются."
+                   Style="{StaticResource SettingsDescription}" Margin="0,6,0,0"/>
+        <TextBlock Text="Приложение подготовит файл и откроет чат в Telegram. Отправь файл из чата."
+                   Style="{StaticResource SettingsDescription}" Margin="0,8,0,14"/>
+        <Button x:Name="PrepareSupportReportButton" Click="PrepareSupportReport" Content="Отправить отчёт админу"
+                Style="{StaticResource SettingsPrimary}" HorizontalAlignment="Stretch"/>
+        <TextBlock x:Name="SupportReportStatus" Style="{StaticResource SettingsDescription}" AutomationProperties.LiveSetting="Polite"
+                   Visibility="Collapsed" Margin="0,12,0,0"/>
+        <StackPanel x:Name="SupportReportActions" Margin="0,10,0,0">
+         <WrapPanel x:Name="SupportTelegramActions" Visibility="Collapsed" Margin="0,0,0,8">
+          <Button Click="OpenSupportTelegram" Content="Открыть Telegram" Style="{StaticResource SettingsAction}" Margin="0,0,8,6"/>
+          <Button Click="ShowSupportReportFile" Content="Показать файл" Style="{StaticResource SettingsAction}" Margin="0,0,0,6"/>
+         </WrapPanel>
+         <WrapPanel>
+          <Button Click="SaveReport" Content="Сохранить TXT…" Style="{StaticResource SettingsAction}" Margin="0,0,8,4"/>
+          <Button Click="CopyReport" Content="Копировать текст" Style="{StaticResource SettingsAction}" Margin="0,0,0,4"/>
+         </WrapPanel>
+        </StackPanel>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
+
+   <!-- Updates -->
+   <Grid x:Name="UpdatesPage" Visibility="Collapsed" Background="{StaticResource Bg}">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <DockPanel Style="{StaticResource SettingsHeader}">
+     <Button x:Name="UpdatesBackButton" Click="BackClick" Style="{StaticResource SettingsBack}"/>
+     <TextBlock Text="Обновления" Style="{StaticResource SettingsPageTitle}"/>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" Style="{StaticResource SettingsScroll}">
+     <StackPanel Style="{StaticResource SettingsContent}">
+      <Border Style="{StaticResource SettingsCard}">
+       <StackPanel>
+        <TextBlock x:Name="InstalledVersion" Style="{StaticResource Heading}"/>
+        <TextBlock x:Name="UpdateStatus" Text="Проверка обновлений ещё не запускалась." Style="{StaticResource SettingsDescription}"
+                   AutomationProperties.LiveSetting="Polite" Margin="0,6,0,0"/>
+        <Button x:Name="InstallUpdateButton" Click="InstallUpdate" Content="Установить обновление"
+                Style="{StaticResource SettingsPrimary}" Visibility="Collapsed" Margin="0,14,0,0"/>
+        <Button x:Name="CheckUpdateButton" Click="CheckUpdate" Content="Проверить обновление"
+                Style="{StaticResource SettingsPrimary}" Margin="0,14,0,0"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
+
+   <!-- About -->
+   <Grid x:Name="AboutPage" Visibility="Collapsed" Background="{StaticResource Bg}">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <DockPanel Style="{StaticResource SettingsHeader}">
+     <Button x:Name="AboutBackButton" Click="BackClick" Style="{StaticResource SettingsBack}"/>
+     <TextBlock Text="О приложении" Style="{StaticResource SettingsPageTitle}"/>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" Style="{StaticResource SettingsScroll}">
+     <StackPanel Style="{StaticResource SettingsContent}">
+      <StackPanel Margin="0,12,0,24">
+       <Image Width="72" Height="72" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality">
+        <Image.Source><BitmapImage UriSource="Assets/app.png" DecodePixelWidth="72"/></Image.Source>
+       </Image>
+       <TextBlock Margin="0,12,0,0" HorizontalAlignment="Center" Style="{StaticResource Title}" FontSize="22">
+        <Run Foreground="{StaticResource Accent}" Text="SV"/><Run Text=" FIXER PC"/>
+       </TextBlock>
+       <TextBlock x:Name="AboutVersion" Style="{StaticResource SettingsDescription}" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+       <TextBlock Text="Обход для YouTube, Discord и Roblox на Windows. Telegram подключается через отдельный прокси."
+                  Style="{StaticResource SettingsDescription}" TextAlignment="Center" MaxWidth="310" Margin="0,12,0,0"/>
+      </StackPanel>
+      <Border Style="{StaticResource SettingsGroup}">
+       <StackPanel>
+        <Button Click="OpenLink" Tag="https://github.com/sanyavibecoder/SV-FIXER-PC" Style="{StaticResource SettingsLink}"
+                AutomationProperties.Name="Страница проекта на GitHub">
+         <HeaderedContentControl Style="{StaticResource SettingsRowBody}" Tag="&#xE8A7;" Header="Страница проекта" Content="GitHub"/>
+        </Button>
+        <Border Style="{StaticResource SettingsDivider}"/>
+        <Button Click="OpenLink" Tag="https://github.com/sanyavibecoder/SV-FIXER-PC#лицензии" Style="{StaticResource SettingsLink}"
+                AutomationProperties.Name="Лицензии компонентов">
+         <HeaderedContentControl Style="{StaticResource SettingsRowBody}" Tag="&#xE8A5;" Header="Лицензии компонентов"
+                                 Content="zapret, WinDivert и Cygwin"/>
+        </Button>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
+
   </Grid>
  </Grid>
 </Window>

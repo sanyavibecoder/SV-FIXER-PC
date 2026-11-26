@@ -25,6 +25,8 @@ public sealed record NetworkProfile(string? AdapterId = null, bool HappFallback 
     BypassMode Mode = BypassMode.Standard, BypassTargets Targets = BypassProfiles.Default,
     string? ManualFamily = null, string[]? DomainExceptions = null, bool RobloxDns = true, bool RuDirect = true)
 {
+    public string[] RuDirectDomains { get; init; } = [];
+
     public NetworkProfile ForSystemBypass() => this with
     {
         AdapterId = null,
@@ -34,7 +36,8 @@ public sealed record NetworkProfile(string? AdapterId = null, bool HappFallback 
         PreferHappForRoblox = false,
         Mode = Enum.IsDefined(Mode) ? Mode : BypassMode.Standard,
         Targets = Targets != 0 && (Targets & ~BypassProfiles.All) == 0 ? Targets : BypassProfiles.Default,
-        DomainExceptions = BypassProfiles.ParseExceptions(string.Join(',', DomainExceptions ?? []))
+        DomainExceptions = BypassProfiles.ParseExceptions(string.Join(',', DomainExceptions ?? [])),
+        RuDirectDomains = RuRoutes.ParseDomains(string.Join(',', RuDirectDomains ?? []))
     };
 
     public bool IsValidated(Adapter adapter, EngineStrategy strategy, DateTimeOffset now) =>

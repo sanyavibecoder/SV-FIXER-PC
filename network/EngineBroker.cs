@@ -12,9 +12,38 @@ public static class EngineBroker
 {
     public const string Mode = "--engine-broker";
     private const string Prefix = "SV-FIXER-PC-engine-";
+    private const string PreparePackageCommand = "prepare-package";
+    private const string ClearPackageCommand = "clear-package";
+    internal const string RuApplyPrefix = "ru-apply ";
     /// <summary>Имя, под которым portable-лаунчер распаковывает и запускает приложение.</summary>
     public const string PortableAppName = "SV-FIXER-PC-app.exe";
-    internal sealed record Reply(string? Strategy, long? CpuTicks, int ExitCode, string? Error, int? InterfaceIndex = null);
+    internal sealed record Reply(string? Strategy, long? CpuTicks, string? Error, int? InterfaceIndex = null,
+        ProtectedDnsStatus? Dns = null, EngineExit? LastExit = null, string[]? Events = null,
+        ConflictDiagnostics.OwnProcess? OwnProcess = null, string[]? ConflictLines = null);
+
+    internal sealed class EventBuffer
+    {
+        private readonly Queue<string> messages = new();
+
+        internal void Add(string message)
+        {
+            lock (messages)
+            {
+                if (messages.Count >= 48) messages.Dequeue();
+                messages.Enqueue(message.Length > 400 ? message[..400] + "…" : message);
+            }
+        }
+
+        internal string[] Drain()
+        {
+            lock (messages)
+            {
+                string[] batch = messages.ToArray();
+                messages.Clear();
+                return batch;
+            }
+        }
+    }
 
     internal static async Task<Client> LaunchAsync(string executable, bool portableLauncher, CancellationToken token)
     {
@@ -74,6 +103,33 @@ public static class EngineBroker
         return false;
     }
 
+    public static bool MayHaveEngineCache() => EnginePackage.MayHavePersistentCache();
+
+    public static Task PrepareEngineCacheAsync(string bundled, string executable, bool portableLauncher,
+        Action<string> log, CancellationToken token) =>
+        MaintainEngineCacheAsync(PreparePackageCommand, bundled, executable, portableLauncher, log, token);
+
+    public static Task ClearEngineCacheAsync(string executable, bool portableLauncher, Action<string> log, CancellationToken token) =>
+        MaintainEngineCacheAsync(ClearPackageCommand, "", executable, portableLauncher, log, token);
+
+    private static async Task MaintainEngineCacheAsync(string command, string bundled, string executable,
+        bool portableLauncher, Action<string> log, CancellationToken token)
+    {
+        if (Environment.IsPrivilegedProcess)
+        {
+            if (command == PreparePackageCommand)
+                await EnginePackage.PrepareAsync(bundled, log, token).ConfigureAwait(false);
+            else await EnginePackage.ClearAsync(log, token).ConfigureAwait(false);
+            return;
+        }
+
+        using var client = await LaunchAsync(executable, portableLauncher, token).ConfigureAwait(false);
+        var reply = await client.SendAsync(command, token).ConfigureAwait(false);
+        if (reply.Events is { } messages)
+            foreach (string message in messages) log(message);
+        if (reply.Error is not null) throw new IOException(reply.Error);
+    }
+
     public static async Task<int> RunAsync(string[] args, string storage, string bundled)
     {
         if (args.Length != 3 || !args[1].StartsWith(Prefix, StringComparison.Ordinal) ||
@@ -91,37 +147,51 @@ public static class EngineBroker
                 return 2;
             using var reader = new StreamReader(pipe, leaveOpen: true);
             using var writer = new StreamWriter(pipe, leaveOpen: true);
-            await using var engine = new EngineManager(storage, bundled, _ => { });
-            int exitCode = 0;
-            engine.Exited += (_, code) => Interlocked.Exchange(ref exitCode, code);
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } command)
+            var events = new EventBuffer();
+            EngineManager? engine = null;
+            try
             {
-                string? error = null;
-                try
+                while (await reader.ReadLineAsync().ConfigureAwait(false) is { } command)
                 {
-                    using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                    if (command == "stop") await engine.StopAsync().ConfigureAwait(false);
-                    else if (command == "verify-package") await engine.VerifyBundledAsync(budget.Token).ConfigureAwait(false);
-                    else if (command.StartsWith("start ", StringComparison.Ordinal) &&
-                        BypassProfiles.Find(command[6..]) is not null)
+                    string? error = null;
+                    try
                     {
-                        Interlocked.Exchange(ref exitCode, 0);
-                        await engine.StartAsync(command[6..], budget.Token).ConfigureAwait(false);
+                        bool ruCommand = IsRuCommand(command);
+                        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(ruCommand ? 45 : 15));
+                        if (command == PreparePackageCommand)
+                            await EnginePackage.PrepareAsync(bundled, events.Add, budget.Token).ConfigureAwait(false);
+                        else if (command == ClearPackageCommand)
+                            await EnginePackage.ClearAsync(events.Add, budget.Token).ConfigureAwait(false);
+                        else if (command == "verify-package")
+                            await EnginePackage.VerifyBundledAsync(bundled, budget.Token).ConfigureAwait(false);
+                        else
+                        {
+                            engine ??= new EngineManager(storage, bundled, events.Add, brokerCapturesConflicts: true);
+                            if (command == "stop") await engine.StopAsync().ConfigureAwait(false);
+                            else if (command.StartsWith("start ", StringComparison.Ordinal) &&
+                                BypassProfiles.Find(command[6..]) is not null)
+                                await engine.StartAsync(command[6..], budget.Token).ConfigureAwait(false);
+                            else if (command is "dns-apply" or "dns-restore")
+                            {
+                                using var dnsBudget = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                                await engine.DnsCoreAsync(command, dnsBudget.Token).ConfigureAwait(false);
+                            }
+                            else if (ruCommand) await engine.RuCoreAsync(command, budget.Token).ConfigureAwait(false);
+                            else if (command != "status") error = "Неизвестная команда помощника.";
+                        }
                     }
-                    else if (command is "dns-apply" or "dns-restore") await engine.DnsCoreAsync(command, budget.Token).ConfigureAwait(false);
-                    else if (command is "ru-apply" or "ru-remove") await engine.RuCoreAsync(command, budget.Token).ConfigureAwait(false);
-                    else if (command != "status") error = "Неизвестная команда помощника.";
+                    catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or
+                        InvalidOperationException or Win32Exception or OperationCanceledException or InvalidDataException or JsonException or FormatException)
+                    {
+                        error = failure.Message;
+                    }
+                    var reply = engine is null ? new Reply(null, null, error, Events: events.Drain()) :
+                        await engine.BrokerReplyAsync(error, events).ConfigureAwait(false);
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(reply)).ConfigureAwait(false);
+                    await writer.FlushAsync().ConfigureAwait(false);
                 }
-                catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or
-                    InvalidOperationException or Win32Exception or OperationCanceledException or InvalidDataException or JsonException)
-                {
-                    error = failure.Message;
-                }
-                var cpu = await engine.CpuTimeAsync().ConfigureAwait(false);
-                var reply = new Reply(engine.Current?.Id, cpu?.Ticks, Volatile.Read(ref exitCode), error, engine.BoundInterfaceIndex);
-                await writer.WriteLineAsync(JsonSerializer.Serialize(reply)).ConfigureAwait(false);
-                await writer.FlushAsync().ConfigureAwait(false);
             }
+            finally { if (engine is not null) await engine.DisposeAsync().ConfigureAwait(false); }
             return 0;
         }
         catch (Exception error) when (error is IOException or OperationCanceledException or UnauthorizedAccessException)
@@ -129,6 +199,9 @@ public static class EngineBroker
             return 1;
         }
     }
+
+    private static bool IsRuCommand(string command) => command is "ru-apply" or "ru-remove" ||
+        command.StartsWith(RuApplyPrefix, StringComparison.Ordinal);
 
     internal sealed class Client(NamedPipeServerStream pipe, Process process) : IDisposable
     {
@@ -138,7 +211,12 @@ public static class EngineBroker
         internal async Task<Reply> SendAsync(string command, CancellationToken token)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            timeout.CancelAfter(TimeSpan.FromSeconds(IsRuCommand(command) ? 55 : command switch
+            {
+                "dns-apply" or "dns-restore" => 75,
+                "stop" => 55,
+                _ => 20
+            }));
             await writer.WriteLineAsync(command.AsMemory(), timeout.Token).ConfigureAwait(false);
             await writer.FlushAsync(timeout.Token).ConfigureAwait(false);
             string line = await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false) ??

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "SV FIXER PC — ближайший сервер Roblox",
+  "description": "Находит свободный сервер по порядку BestLatency на странице игры, открытой из SV FIXER PC.",
+  "version": "1.0.0",
+  "content_scripts": [
+    {
+      "matches": ["https://www.roblox.com/games/*", "https://www.roblox.com/*/games/*"],
+      "exclude_matches": ["https://www.roblox.com/login*"],
+      "include_globs": ["*sv-fixer=best-latency*"],
+      "js": ["servers.js", "content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

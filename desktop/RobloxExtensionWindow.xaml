@@ -1,0 +1,68 @@
+<Window x:Class="ronet111.RobloxExtensionWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Ближайший сервер Roblox" Width="580" SizeToContent="Height"
+ ShowInTaskbar="False" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" Icon="Assets/app.ico"
+ Background="{StaticResource Bg}" Foreground="{StaticResource TextPrimary}" FontFamily="{StaticResource Body}"
+ FontSize="13" UseLayoutRounding="True">
+ <DockPanel>
+  <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="24,10,24,18">
+   <Button Content="Закрыть" IsCancel="True" Padding="14,7" TabIndex="7"/>
+   <Button x:Name="ContinueButton" Content="Перейти к поиску" Click="Confirm" IsEnabled="False"
+           Margin="8,0,0,0" Padding="14,7" Style="{StaticResource Primary}" TabIndex="6"/>
+  </StackPanel>
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+   <StackPanel Margin="24,18,24,4">
+    <TextBlock Text="Расширение для Roblox" Style="{StaticResource Title}" AutomationProperties.HeadingLevel="Level1"/>
+    <TextBlock Text="Оно найдёт свободный сервер с наименьшей задержкой. Установи его один раз в своём браузере."
+               TextWrapping="Wrap" Margin="0,8,0,0"/>
+
+    <TextBlock Text="1. Выбери профиль браузера" Style="{StaticResource Heading}" Margin="0,14,0,0" AutomationProperties.HeadingLevel="Level2"/>
+    <TextBlock Text="Выбери тот профиль, в котором открываешь roblox.com." TextWrapping="Wrap" Margin="0,3,0,0"/>
+    <ComboBox x:Name="BrowserProfiles" DisplayMemberPath="DisplayName" IsEditable="False"
+              SelectionChanged="SetupChanged" AutomationProperties.Name="Профиль браузера для Roblox"
+              HorizontalAlignment="Stretch" VerticalContentAlignment="Center" Margin="0,6,0,0" TabIndex="0"/>
+
+    <TextBlock Text="2. Открой страницу расширений" Style="{StaticResource Heading}" Margin="0,14,0,0" AutomationProperties.HeadingLevel="Level2"/>
+    <Button x:Name="OpenExtensionsButton" Content="Скопировать путь и открыть расширения" Click="OpenExtensions"
+            HorizontalAlignment="Left" Margin="0,6,0,0" Padding="12,6" TabIndex="1"/>
+    <TextBlock Text="Шаги 3 и 4 выполняются в браузере."
+               Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+    <Expander x:Name="FolderDetails" Header="Путь к папке расширения" Foreground="{StaticResource TextSecondary}" Margin="0,6,0,0" TabIndex="2">
+     <Grid Margin="0,6,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <TextBox x:Name="FolderPath" IsReadOnly="True" TextWrapping="NoWrap" VerticalContentAlignment="Center"
+               AutomationProperties.Name="Папка распакованного расширения" TabIndex="3"/>
+      <Button Grid.Column="1" Content="Скопировать путь" Click="CopyFolder" Margin="8,0,0,0" Padding="12,6" TabIndex="4"/>
+     </Grid>
+    </Expander>
+    <TextBlock x:Name="BrowserStatus" Visibility="Collapsed" TextWrapping="Wrap" Style="{StaticResource Caption}"
+               Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+
+    <TextBlock Text="3. Включи «Режим разработчика» в браузере" Style="{StaticResource Heading}"
+               Margin="0,14,0,0" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level2"/>
+    <TextBlock x:Name="DeveloperModeHint" TextWrapping="Wrap" Margin="0,3,0,0"/>
+
+    <TextBlock Text="4. Загрузи расширение" Style="{StaticResource Heading}" Margin="0,14,0,0" AutomationProperties.HeadingLevel="Level2"/>
+    <TextBlock x:Name="LoadExtensionHint" TextWrapping="Wrap" Margin="0,3,0,0"/>
+    <TextBlock Text="В окне выбора папки нажми Alt+D, потом Ctrl+V и Enter. Нажми «Выбор папки»."
+               TextWrapping="Wrap" Margin="0,3,0,0"/>
+    <TextBlock x:Name="ReloadExtensionHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+
+    <TextBlock Text="5. Вернись в SV FIXER PC" Style="{StaticResource Heading}" Margin="0,14,0,0" AutomationProperties.HeadingLevel="Level2"/>
+    <TextBlock Text="Нажми значок SV FIXER PC внизу экрана или нажми Alt+Tab. Если расширение появилось, поставь галочку и нажми «Перейти к поиску»."
+               TextWrapping="Wrap" Margin="0,3,0,0"/>
+    <CheckBox x:Name="Installed" Content="Расширение SV FIXER PC появилось в браузере" Margin="0,6,0,0"
+              Foreground="{StaticResource TextPrimary}" Checked="SetupChanged" Unchecked="SetupChanged" TabIndex="5"/>
+    <TextBlock x:Name="ConfirmationStatus" Visibility="Collapsed" TextWrapping="Wrap" Style="{StaticResource Caption}"
+               Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+
+    <TextBlock Text="6. Найди игру и нажми «Играть»" Style="{StaticResource Heading}" Margin="0,14,0,0" AutomationProperties.HeadingLevel="Level2"/>
+    <TextBlock Text="Когда сервер найден, нажми «Открыть Roblox Player» в браузере."
+               TextWrapping="Wrap" Margin="0,3,0,0"/>
+    <TextBlock Text="Если нужно войти, нажми «Войти на roblox.com». Введи пароль только на roblox.com. Войди в тот же аккаунт, что в Roblox Player. Вернись на вкладку с игрой и нажми «Повторить поиск»."
+               Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+   </StackPanel>
+  </ScrollViewer>
+ </DockPanel>
+</Window>
